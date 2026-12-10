@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Mail } from 'lucide-react'
 import { api, useApi } from '../../lib/api'
-import { Alert, Button, Card, Checkbox, Input, Loadable, PageHeader, useAction } from '../../components/ui'
+import { Alert, Button, Card, Checkbox, Input, Loadable, PageHeader, Textarea, useAction } from '../../components/ui'
 
 const GROUPS = [
   ['Registration & access', ['student_registration_open', 'company_registration_open', 'require_email_verification', 'max_failed_logins', 'lockout_minutes']],
   ['Hiring rules', ['moderate_postings', 'max_active_applications', 'min_profile_completeness', 'offer_acceptance_days']],
-  ['Internships', ['default_mentor_capacity', 'min_attendance_percent']],
+  ['Internships', ['default_mentor_capacity', 'min_attendance_percent', 'late_after', 'work_hours_per_day']],
+  ['Logs & leave', ['min_log_percent', 'log_grace_days', 'log_auto_approve_days', 'leave_days_per_4_weeks', 'mentor_leave_limit_days', 'attendance_correction_days']],
+  ['Evaluation & scoring', ['evaluation_criteria', 'weight_mentor_evaluation', 'weight_logs', 'weight_report']],
   ['Uploads', ['max_cv_mb', 'max_image_mb']],
 ]
 
@@ -29,11 +31,12 @@ export default function SystemSettings() {
                     {keys.map((k) => {
                       const s = d.settings.find((x) => x.key === k)
                       if (!s) return null
-                      return s.type === 'bool'
-                        ? <Checkbox key={k} label={s.label} checked={Boolean(values[k])} onChange={(e) => setValues({ ...values, [k]: e.target.checked })} />
-                        : <Input key={k} label={s.label} type="number" min="1" value={values[k]} onChange={(e) => setValues({ ...values, [k]: e.target.value })} />
+                      if (s.type === 'bool') return <Checkbox key={k} label={s.label} checked={Boolean(values[k])} onChange={(e) => setValues({ ...values, [k]: e.target.checked })} />
+                      if (s.type === 'text') return <Textarea key={k} label={s.label} rows={3} hint="Comma-separated. Applies to evaluations started after the change." value={values[k]} onChange={(e) => setValues({ ...values, [k]: e.target.value })} />
+                      return <Input key={k} label={s.label} type={s.type === 'time' ? 'time' : 'number'} min={s.type === 'time' ? undefined : k.startsWith('weight') ? '0' : '1'} value={values[k]} onChange={(e) => setValues({ ...values, [k]: e.target.value })} />
                     })}
                   </div>
+                  {title === 'Evaluation & scoring' && <p className="mt-3 text-xs text-slate-500">The three weights must add up to 100. Mentor evaluations count mid-term 30% and final 70%.</p>}
                 </Card>
               ))}
             </div>

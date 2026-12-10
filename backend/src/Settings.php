@@ -20,6 +20,19 @@ class Settings
         'min_attendance_percent' => ['80', 'int', 'Minimum attendance for completion (%)'],
         'max_cv_mb' => ['5', 'int', 'Max CV / document size (MB)'],
         'max_image_mb' => ['2', 'int', 'Max image size (MB)'],
+        // ---- running internships (Phase 2)
+        'late_after' => ['09:15', 'time', 'Check-in after this time counts as Late'],
+        'work_hours_per_day' => ['8', 'int', 'Working hours per day (task planning warning)'],
+        'min_log_percent' => ['80', 'int', 'Minimum daily-log submission rate for completion (%)'],
+        'log_grace_days' => ['2', 'int', 'Days a daily log may still be submitted late'],
+        'log_auto_approve_days' => ['7', 'int', 'Unreviewed logs auto-approve after (days)'],
+        'leave_days_per_4_weeks' => ['1', 'int', 'Leave allowance (days per 4 weeks of internship)'],
+        'mentor_leave_limit_days' => ['2', 'int', 'Mentor can approve leave up to (days); more goes to HR'],
+        'attendance_correction_days' => ['14', 'int', 'Mentor may correct attendance up to (days back)'],
+        'evaluation_criteria' => ['Technical skills, Problem solving, Communication, Teamwork, Punctuality, Initiative, Professionalism, Learning growth', 'text', 'Evaluation criteria (comma separated, each scored 1-5)'],
+        'weight_mentor_evaluation' => ['70', 'int', 'Final score weight: mentor evaluations (%)'],
+        'weight_logs' => ['15', 'int', 'Final score weight: daily-log submission rate (%)'],
+        'weight_report' => ['15', 'int', 'Final score weight: final report rating (%)'],
     ];
 
     private static ?array $cache = null;
@@ -45,6 +58,13 @@ class Settings
     public static function int(string $key): int
     {
         return (int)self::get($key);
+    }
+
+    /** Evaluation criteria list from the comma separated setting. */
+    public static function criteria(): array
+    {
+        $out = array_values(array_filter(array_map('trim', explode(',', (string)self::get('evaluation_criteria')))));
+        return $out ?: ['Overall performance'];
     }
 
     public static function bool(string $key): bool

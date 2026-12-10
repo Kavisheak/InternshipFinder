@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-use App\{Audit, Auth, Db, Domain, Files, Http, Notify, Router, Settings, Workflow};
+use App\{Audit, Auth, Db, Domain, Files, Http, Mailer, Notify, Router, Settings, Workflow, Workspace};
 use function App\{fail, int_or_null, iso, json_list, now, skills_list, str, to_utc, today, valid_date};
 
 /** @var Router $router */
@@ -35,6 +35,7 @@ $staffRow = function (array $s): array {
         'skills' => json_list($s['skills']), 'can_mentor' => (bool)$s['can_mentor'], 'max_interns' => (int)$s['max_interns'],
         'availability' => $s['availability'], 'unavailable_until' => $s['unavailable_until'], 'is_active' => (bool)$s['is_active'],
         'load' => Domain::mentorLoad((int)$s['id']),
+        'has_account' => !empty($s['user_id']),
     ];
 };
 
@@ -122,6 +123,13 @@ $router->get('/company/dashboard', function () use ($interviewRow) {
         'pending_offers' => (int)Db::value("SELECT COUNT(*) FROM offers o JOIN applications a ON a.id = o.application_id JOIN postings p ON p.id = a.posting_id WHERE p.company_id = ? AND o.status = 'issued'", [$cid]),
         'awaiting_mentor' => (int)Db::value("SELECT COUNT(*) FROM internships WHERE company_id = ? AND status = 'awaiting_mentor'", [$cid]),
         'active_interns' => (int)Db::value("SELECT COUNT(*) FROM internships WHERE company_id = ? AND status IN ('onboarding','active','on_hold','extended')", [$cid]),
+        'at_risk' => count(array_filter(array_map(fn($r) => Workspace::metrics(Workspace::row((int)$r['id']))['risk'],
+            Db::all("SELECT id FROM internships WHERE company_id = ? AND status IN ('active','extended')", [$cid])), fn($r) => $r === 'red')),
+        'pending_completion' => (int)Db::value("SELECT COUNT(*) FROM internships WHERE company_id = ? AND status = 'pending_completion'", [$cid]),
+        'certificates_to_issue' => (int)Db::value("SELECT COUNT(*) FROM internships WHERE company_id = ? AND status = 'completed'", [$cid]),
+        'approvals' => (int)Db::value("SELECT (SELECT COUNT(*) FROM leave_requests l JOIN internships i ON i.id = l.internship_id WHERE i.company_id = ? AND l.status = 'escalated')
+            + (SELECT COUNT(*) FROM internship_requests r JOIN internships i ON i.id = r.internship_id WHERE i.company_id = ? AND r.status = 'pending' AND r.type <> 'attendance_correction')
+            + (SELECT COUNT(*) FROM evaluations e JOIN internships i ON i.id = e.internship_id WHERE i.company_id = ? AND e.status = 'submitted' AND e.type LIKE 'mentor%')", [$cid, $cid, $cid]),
         'reschedule_requests' => (int)Db::value("SELECT COUNT(*) FROM interviews i JOIN applications a ON a.id = i.application_id JOIN postings p ON p.id = a.posting_id WHERE p.company_id = ? AND i.reschedule_status = 'requested' AND i.status = 'scheduled'", [$cid]),
     ];
 }, $C);
@@ -244,7 +252,9 @@ $saveStaff = function (?array $existing) {
     ];
     if ($existing) {
         if (!$data['is_active'] && Domain::mentorLoad((int)$existing['id']) > 0) fail('Reassign this mentor\'s interns before deactivating them.');
+        if ($existing['user_id'] && $email !== $existing['email']) fail('This staff member already has a mentor login, so the email cannot be changed.');
         Db::update('staff', $data, 'id = ?', [$existing['id']]);
+        if ($existing['user_id']) Db::update('users', ['status' => $data['is_active'] ? 'active' : 'disabled', 'name' => $data['name'], 'updated_at' => now()], 'id = ?', [$existing['user_id']]);
         Audit::log('staff_updated', 'staff', $existing['id']);
         return ['message' => 'Staff member saved.'];
     }
@@ -258,6 +268,95 @@ $router->put('/company/staff/{id}', function ($p) use ($saveStaff) {
     $s = Db::one("SELECT * FROM staff WHERE id = ? AND company_id = ?", [(int)$p['id'], Auth::companyId()]);
     if (!$s) fail('Staff member not found.', 404);
     return $saveStaff($s);
+}, $C);
+
+$router->post('/company/staff/{id}/invite', function ($p) {
+    Auth::companyId(true);
+    $s = Db::one("SELECT * FROM staff WHERE id = ? AND company_id = ?", [(int)$p['id'], Auth::companyId()]);
+    if (!$s) fail('Staff member not found.', 404);
+    if (!(int)$s['is_active'] || !(int)$s['can_mentor']) fail('Only active staff who can mentor get a mentor login.');
+    $uid = $s['user_id'] ? (int)$s['user_id'] : null;
+    if (!$uid) {
+        if (Db::value("SELECT 1 FROM users WHERE email = ?", [$s['email']])) fail('Another account already uses this email address. Use a different work email for this staff member.');
+        $uid = Db::insert('users', ['email' => $s['email'], 'password_hash' => password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), 'role' => 'mentor',
+            'name' => $s['name'], 'status' => 'active', 'email_verified_at' => now(), 'created_at' => now()]);
+        Db::update('staff', ['user_id' => $uid, 'updated_at' => now()], 'id = ?', [$s['id']]);
+    }
+    $token = bin2hex(random_bytes(24));
+    // The invitation link lets the mentor choose a password; valid for 7 days.
+    Db::update('users', ['reset_token' => hash('sha256', $token), 'reset_expires' => gmdate('Y-m-d H:i:s', time() + 7 * 86400)], 'id = ?', [$uid]);
+    $company = Db::value("SELECT name FROM companies WHERE id = ?", [$s['company_id']]);
+    $link = "/reset-password?token=$token&invite=1";
+    $sent = Mailer::send($s['email'], $s['name'], "You're invited to mentor interns at $company",
+        "$company added you as an internship mentor on InternFinder. Use the link below to choose your password (valid for 7 days). Then sign in with this email address.", $link);
+    Audit::log('mentor_invited', 'staff', $s['id']);
+    $out = ['message' => $sent ? "Invitation emailed to {$s['email']}." : 'Mentor login created. Email is not configured, so share this invitation link with them yourself.'];
+    if (!$sent) $out['invite_link'] = rtrim((string)\env('APP_URL', 'http://localhost:5173'), '/') . $link;
+    return $out;
+}, $C);
+
+// ---------------------------------------------------------------- holidays (working-day calendar)
+
+$router->get('/company/holidays', function () {
+    $rows = Db::all("SELECT id, holiday_date, name FROM company_holidays WHERE company_id = ? AND holiday_date >= ? ORDER BY holiday_date", [Auth::companyId(), (new DateTime(today()))->modify('-60 day')->format('Y-m-d')]);
+    return ['holidays' => array_map(fn($h) => ['id' => (int)$h['id'], 'date' => $h['holiday_date'], 'name' => $h['name']], $rows)];
+}, $C);
+
+$router->post('/company/holidays', function () {
+    $cid = Auth::companyId();
+    $in = Http::input();
+    $date = (string)($in['date'] ?? '');
+    if (!valid_date($date)) fail('Choose a date.');
+    $name = str($in, 'name', 120, true);
+    if (Db::value("SELECT 1 FROM company_holidays WHERE company_id = ? AND holiday_date = ?", [$cid, $date])) fail('There is already a holiday on that date.');
+    Db::insert('company_holidays', ['company_id' => $cid, 'holiday_date' => $date, 'name' => $name, 'created_at' => now()]);
+    // Open tasks due that day need to move: tell the mentors.
+    $clash = Db::all("SELECT t.id, t.internship_id FROM tasks t JOIN internships i ON i.id = t.internship_id WHERE i.company_id = ? AND t.due_date = ? AND t.status IN ('scheduled','in_progress','revision_requested')", [$cid, $date]);
+    foreach (array_unique(array_column($clash, 'internship_id')) as $iid) {
+        $i = Workspace::row((int)$iid);
+        Workspace::notifyMentor($i, 'task', "Tasks for {$i['student_name']} fall on a new holiday ($date)", 'Please reschedule them.', Workspace::mentorLink($i, 'tasks'));
+    }
+    Audit::log('holiday_added', 'company', $cid, null, ['date' => $date, 'name' => $name]);
+    return ['message' => 'Holiday added.' . ($clash ? ' ' . count($clash) . ' open task(s) fall on that day; their mentors were told.' : '')];
+}, $C);
+
+$router->delete('/company/holidays/{id}', function ($p) {
+    $cid = Auth::companyId();
+    $h = Db::one("SELECT * FROM company_holidays WHERE id = ? AND company_id = ?", [(int)$p['id'], $cid]);
+    if (!$h) fail('Holiday not found.', 404);
+    Db::exec("DELETE FROM company_holidays WHERE id = ?", [$h['id']]);
+    Audit::log('holiday_removed', 'company', $cid, ['date' => $h['holiday_date'], 'name' => $h['name']]);
+    return ['message' => 'Holiday removed.'];
+}, $C);
+
+// ---------------------------------------------------------------- approvals queue (leave, requests, evaluations)
+
+$router->get('/company/approvals', function () {
+    $cid = Auth::companyId();
+    $name = "CONCAT_WS(' ', sp.first_name, sp.last_name)";
+    $join = "JOIN internships i ON i.id = x.internship_id LEFT JOIN student_profiles sp ON sp.user_id = i.student_id";
+    $leave = Db::all("SELECT x.*, $name student_name, f.original_name FROM leave_requests x $join LEFT JOIN files f ON f.id = x.file_id WHERE i.company_id = ? AND x.status = 'escalated' ORDER BY x.created_at", [$cid]);
+    $reqs = Db::all("SELECT x.*, $name student_name, u.name requester FROM internship_requests x $join LEFT JOIN users u ON u.id = x.requested_by
+        WHERE i.company_id = ? AND x.status = 'pending' AND x.type <> 'attendance_correction' ORDER BY x.created_at", [$cid]);
+    $evals = Db::all("SELECT x.id, x.internship_id, x.type, x.average, x.recommendation, x.submitted_at, $name student_name FROM evaluations x $join
+        WHERE i.company_id = ? AND x.status = 'submitted' AND x.type LIKE 'mentor%' ORDER BY x.submitted_at", [$cid]);
+    $completions = Db::all("SELECT i.id internship_id, i.end_date, $name student_name FROM internships i LEFT JOIN student_profiles sp ON sp.user_id = i.student_id
+        WHERE i.company_id = ? AND i.status IN ('pending_completion','completed') ORDER BY i.end_date", [$cid]);
+    return [
+        'leave' => array_map(fn($l) => ['id' => (int)$l['id'], 'internship_id' => (int)$l['internship_id'], 'student_name' => $l['student_name'], 'type' => $l['type'],
+            'from_date' => $l['from_date'], 'to_date' => $l['to_date'], 'days' => (float)$l['days'], 'reason' => $l['reason'],
+            'file' => $l['file_id'] ? ['id' => (int)$l['file_id'], 'name' => $l['original_name']] : null, 'created_at' => iso($l['created_at'])], $leave),
+        'requests' => array_map(fn($r) => ['id' => (int)$r['id'], 'internship_id' => (int)$r['internship_id'], 'student_name' => $r['student_name'], 'type' => $r['type'],
+            'requested_by' => $r['requester'], 'requested_role' => $r['requested_role'], 'proposed_date' => $r['proposed_date'], 'document_type' => $r['document_type'],
+            'reason' => $r['reason'], 'created_at' => iso($r['created_at'])], $reqs),
+        'evaluations' => array_map(fn($e) => ['id' => (int)$e['id'], 'internship_id' => (int)$e['internship_id'], 'student_name' => $e['student_name'], 'type' => $e['type'],
+            'average' => $e['average'] !== null ? (float)$e['average'] : null, 'recommendation' => $e['recommendation'], 'submitted_at' => iso($e['submitted_at'])], $evals),
+        'completions' => array_map(function ($c) {
+            $i = Workspace::row((int)$c['internship_id']);
+            return ['internship_id' => (int)$c['internship_id'], 'student_name' => $c['student_name'], 'end_date' => $c['end_date'], 'status' => $i['status'],
+                'checklist_met' => $i['status'] === 'completed' ? true : Workspace::checklist($i)['all_met']];
+        }, $completions),
+    ];
 }, $C);
 
 // ---------------------------------------------------------------- postings
@@ -735,7 +834,17 @@ $internSelect = "i.*, p.title, d.name department, u.email student_email, CONCAT_
 
 $router->get('/company/internships', function () use ($internSelect, $internRow) {
     $rows = Db::all("SELECT $internSelect WHERE i.company_id = ? ORDER BY FIELD(i.status, 'awaiting_mentor') DESC, i.start_date", [Auth::companyId()]);
-    return ['internships' => array_map($internRow, $rows)];
+    $withMetrics = Http::query('metrics') === '1';
+    return ['internships' => array_map(function ($r) use ($internRow, $withMetrics) {
+        $out = $internRow($r);
+        if ($withMetrics && in_array($r['status'], ['active', 'extended', 'on_hold', 'pending_completion', 'completed', 'certified'], true)) {
+            $m = Workspace::metrics(Workspace::row((int)$r['id']));
+            $out['metrics'] = ['attendance_percent' => $m['attendance_percent'], 'task_percent' => $m['task_percent'], 'log_percent' => $m['log_percent'],
+                'progress_percent' => $m['progress_percent'], 'risk' => $m['risk'], 'risk_reasons' => $m['risk_reasons'], 'tasks_overdue' => $m['tasks_overdue']];
+            $out['final_score'] = $r['final_score'] !== null ? (float)$r['final_score'] : null;
+        }
+        return $out;
+    }, $rows)];
 }, $C);
 
 $router->get('/company/internships/{id}/suggestions', function ($p) use ($ownInternship) {
@@ -778,6 +887,13 @@ $router->post('/company/internships/{id}/mentor', function ($p) use ($ownInterns
             Workflow::internship((int)$i['id'], $i['start_date'] <= today() ? 'active' : 'onboarding', 'Mentor assigned');
         }
     });
+    Workspace::ensureOnboarding(Workspace::row((int)$i['id']));
+    $studentName = Domain::studentName((int)$i['student_id']);
+    Notify::staff($staffId, 'internship', $isChange ? "You are now mentoring $studentName" : "New intern assigned: $studentName",
+        "Starts {$i['start_date']}. Open the intern to plan their first tasks." . ($isChange && $reason ? " Handover note: $reason" : ''), '/mentor/interns/' . $i['id'], true);
+    if ($isChange && $i['mentor_staff_id'] && (int)$i['mentor_staff_id'] !== $staffId) {
+        Notify::staff((int)$i['mentor_staff_id'], 'internship', "$studentName has been reassigned to {$s['name']}", $reason ?? '', '/mentor/interns');
+    }
     Audit::log($isChange ? 'mentor_changed' : 'mentor_assigned', 'internship', $i['id'],
         ['mentor' => $i['mentor_staff_id']], ['mentor' => $staffId, 'backup' => $backupId, 'override' => $override, 'reason' => $reason]);
     $title = Db::value("SELECT title FROM postings WHERE id = ?", [$i['posting_id']]);

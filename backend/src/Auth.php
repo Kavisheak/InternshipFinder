@@ -26,6 +26,16 @@ class Auth
             $u['company_id'] = $c ? (int)$c['id'] : null;
             $u['company_status'] = $c['status'] ?? null;
         }
+        if ($u['role'] === 'mentor') {
+            $s = Db::one("SELECT s.id, s.company_id, s.is_active, c.status company_status FROM staff s JOIN companies c ON c.id = s.company_id WHERE s.user_id = ?", [$id]);
+            if (!$s || !(int)$s['is_active'] || $s['company_status'] === 'deactivated') {
+                self::logout();
+                return null;
+            }
+            $u['staff_id'] = (int)$s['id'];
+            $u['company_id'] = (int)$s['company_id'];
+            $u['company_status'] = $s['company_status'];
+        }
         $u['id'] = (int)$u['id'];
         self::$user = $u;
         return $u;

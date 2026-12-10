@@ -20,4 +20,7 @@ require __DIR__ . '/src/routes/auth.php';
 require __DIR__ . '/src/routes/student.php';
 require __DIR__ . '/src/routes/company.php';
 require __DIR__ . '/src/routes/admin.php';
+require __DIR__ . '/src/routes/internship.php';
+require __DIR__ . '/src/routes/mentor.php';
+require __DIR__ . '/src/routes/certificates.php';
 $router->dispatch();

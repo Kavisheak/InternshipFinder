@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { Pencil, Plus, UsersRound } from 'lucide-react'
+import { CalendarOff, KeyRound, Pencil, Plus, Trash2, UsersRound } from 'lucide-react'
 import { api, useApi } from '../../lib/api'
-import { Badge, Button, Card, Checkbox, EmptyState, Input, Loadable, Modal, PageHeader, Select, StatusBadge, TagInput, useAction } from '../../components/ui'
+import { fmtDate } from '../../lib/format'
+import { Alert, Badge, Button, Card, Checkbox, EmptyState, Input, Loadable, Modal, PageHeader, Select, StatusBadge, TagInput, useAction } from '../../components/ui'
 import DataTable from '../../components/DataTable'
 
 const EMPTY = { name: '', email: '', designation: '', department_id: '', skills: [], can_mentor: true, max_interns: 3, availability: 'available', unavailable_until: '', is_active: true }
@@ -64,10 +65,47 @@ function Departments({ state }) {
   )
 }
 
+function Holidays() {
+  const state = useApi('/company/holidays')
+  const [f, setF] = useState({ date: '', name: '' })
+  const [busy, run] = useAction()
+  const add = async (e) => {
+    e.preventDefault()
+    if (await run(() => api.post('/company/holidays', f))) { setF({ date: '', name: '' }); state.reload() }
+  }
+  return (
+    <Card title="Company holidays" subtitle="No tasks, check-ins or logs are due on these days.">
+      <form onSubmit={add} className="space-y-2">
+        <Input type="date" aria-label="Holiday date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+        <div className="flex gap-2">
+          <Input className="flex-1" placeholder="e.g. Poya Day" aria-label="Holiday name" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+          <Button type="submit" icon={Plus} loading={busy}>Add</Button>
+        </div>
+      </form>
+      <ul className="mt-4 divide-y divide-slate-100">
+        {state.data?.holidays.length === 0 && <li className="py-3 text-sm text-slate-400">No holidays added.</li>}
+        {state.data?.holidays.map((h) => (
+          <li key={h.id} className="flex items-center gap-2 py-2.5 text-sm">
+            <CalendarOff className="h-4 w-4 text-slate-400" />
+            <span className="flex-1 text-slate-800">{h.name} <span className="text-xs text-slate-500">· {fmtDate(h.date)}</span></span>
+            <button type="button" aria-label={`Remove ${h.name}`} className="rounded p-1 text-slate-400 hover:text-rose-600" onClick={async () => { if (await run(() => api.del(`/company/holidays/${h.id}`))) state.reload() }}><Trash2 className="h-4 w-4" /></button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  )
+}
+
 export default function Staff() {
   const staff = useApi('/company/staff')
   const depts = useApi('/company/departments')
   const [editing, setEditing] = useState(null)
+  const [invite, setInvite] = useState(null)
+  const [busy, run] = useAction()
+  const sendInvite = async (st) => {
+    const r = await run(() => api.post(`/company/staff/${st.id}/invite`))
+    if (r) { staff.reload(); if (r.invite_link) setInvite({ name: st.name, link: r.invite_link }) }
+  }
   return (
     <>
       <PageHeader title="Staff & departments" subtitle="Your team members and who can mentor interns." actions={<Button icon={Plus} onClick={() => setEditing({})}>Add staff</Button>} />
@@ -83,13 +121,21 @@ export default function Staff() {
                   { key: 'load', header: 'Mentoring', render: (s) => s.can_mentor ? <span className={s.load >= s.max_interns ? 'font-medium text-amber-700' : ''}>{s.load} / {s.max_interns}</span> : <span className="text-slate-400">No</span>, sort: (s) => (s.can_mentor ? s.load / s.max_interns : -1), csv: (s) => (s.can_mentor ? `${s.load}/${s.max_interns}` : 'No') },
                   { key: 'availability', header: 'Availability', render: (s) => s.is_active ? <StatusBadge status={s.availability} /> : <Badge>Inactive</Badge> },
                   { key: 'skills', header: 'Skills', render: (s) => <span className="text-xs text-slate-500">{s.skills.join(', ') || '—'}</span>, csv: (s) => s.skills.join('; '), sort: false },
+                  { key: 'login', header: 'Mentor login', sort: (s) => (s.has_account ? 1 : 0), csv: (s) => (s.has_account ? 'Yes' : 'No'), render: (s) => s.has_account ? <span className="flex items-center gap-2"><Badge tone="green">Has login</Badge><button type="button" className="text-xs link" onClick={() => sendInvite(s)}>Resend</button></span> : s.can_mentor && s.is_active ? <Button size="sm" variant="soft" icon={KeyRound} loading={busy} onClick={() => sendInvite(s)}>Invite</Button> : <span className="text-slate-400">—</span> },
                   { key: 'edit', header: '', sort: false, csv: false, render: (s) => <Button size="sm" variant="ghost" icon={Pencil} onClick={() => setEditing(s)}>Edit</Button> },
                 ]} />
             )}
           </Loadable>
         </div>
-        <Departments state={depts} />
+        <div className="space-y-6">
+          <Departments state={depts} />
+          <Holidays />
+        </div>
       </div>
+      <Modal open={!!invite} onClose={() => setInvite(null)} title="Share the invitation link" size="sm" footer={<Button onClick={() => setInvite(null)}>Done</Button>}>
+        <Alert tone="amber" title="Email is not configured">Send this link to {invite?.name} yourself. It lets them set a password and is valid for 7 days.</Alert>
+        <Input className="mt-4" readOnly value={invite?.link || ''} onFocus={(e) => e.target.select()} aria-label="Invitation link" />
+      </Modal>
       {editing && <StaffModal staff={editing.id ? editing : null} departments={depts.data?.departments || []} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); staff.reload(); depts.reload() }} />}
     </>
   )

@@ -12,9 +12,19 @@ const Register = L(() => import('./pages/public/Register'))
 const ForgotPassword = L(() => import('./pages/public/ForgotPassword'))
 const ResetPassword = L(() => import('./pages/public/ResetPassword'))
 const VerifyEmail = L(() => import('./pages/public/VerifyEmail'))
+const Verify = L(() => import('./pages/public/Verify'))
 // shared
 const Notifications = L(() => import('./pages/shared/Notifications'))
 const AccountSettings = L(() => import('./pages/shared/AccountSettings'))
+const InternWorkspace = L(() => import('./pages/shared/InternWorkspace'))
+const CertificateRegistry = L(() => import('./pages/shared/CertificateRegistry'))
+// mentor
+const MentorDashboard = L(() => import('./pages/mentor/Dashboard'))
+const MentorInterns = L(() => import('./pages/mentor/Pages').then((m) => ({ default: m.MentorInterns })))
+const MentorPlanner = L(() => import('./pages/mentor/Pages').then((m) => ({ default: m.MentorPlanner })))
+const MentorReviews = L(() => import('./pages/mentor/Pages').then((m) => ({ default: m.MentorReviews })))
+const MentorLeave = L(() => import('./pages/mentor/Pages').then((m) => ({ default: m.MentorLeave })))
+const MentorProfile = L(() => import('./pages/mentor/Pages').then((m) => ({ default: m.MentorProfile })))
 // student
 const StudentDashboard = L(() => import('./pages/student/Dashboard'))
 const Browse = L(() => import('./pages/student/Browse'))
@@ -37,6 +47,7 @@ const Interviews = L(() => import('./pages/company/Interviews'))
 const Offers = L(() => import('./pages/company/Offers'))
 const Mentors = L(() => import('./pages/company/Mentors'))
 const Interns = L(() => import('./pages/company/Interns'))
+const Approvals = L(() => import('./pages/company/Approvals'))
 // admin
 const AdminDashboard = L(() => import('./pages/admin/Dashboard'))
 const Companies = L(() => import('./pages/admin/Companies'))
@@ -71,6 +82,8 @@ export default function App() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/verify-email" element={<VerifyEmail />} />
+        <Route path="/verify" element={<Verify />} />
+        <Route path="/verify/:number" element={<Verify />} />
 
         <Route path="/student" element={<RequireRole role="student" />}>
           <Route index element={<StudentDashboard />} />
@@ -99,6 +112,9 @@ export default function App() {
           <Route path="offers" element={<Offers />} />
           <Route path="mentors" element={<Mentors />} />
           <Route path="interns" element={<Interns />} />
+          <Route path="interns/:id" element={<InternWorkspace back={{ to: '/company/interns', label: 'All interns' }} />} />
+          <Route path="approvals" element={<Approvals />} />
+          <Route path="certificates" element={<CertificateRegistry role="company" />} />
           <Route path="notifications" element={<Notifications />} />
           <Route path="settings" element={<AccountSettings />} />
         </Route>
@@ -109,10 +125,24 @@ export default function App() {
           <Route path="users" element={<Users />} />
           <Route path="postings" element={<Moderation />} />
           <Route path="internships" element={<AdminInternships />} />
+          <Route path="internships/:id" element={<InternWorkspace back={{ to: '/admin/internships', label: 'All internships' }} />} />
+          <Route path="certificates" element={<CertificateRegistry role="admin" />} />
           <Route path="audit" element={<Audit />} />
           <Route path="settings" element={<SystemSettings />} />
           <Route path="notifications" element={<Notifications />} />
           <Route path="account" element={<AccountSettings />} />
+        </Route>
+
+        <Route path="/mentor" element={<RequireRole role="mentor" />}>
+          <Route index element={<MentorDashboard />} />
+          <Route path="interns" element={<MentorInterns />} />
+          <Route path="interns/:id" element={<InternWorkspace back={{ to: '/mentor/interns', label: 'My interns' }} />} />
+          <Route path="planner" element={<MentorPlanner />} />
+          <Route path="reviews" element={<MentorReviews />} />
+          <Route path="leave" element={<MentorLeave />} />
+          <Route path="profile" element={<MentorProfile />} />
+          <Route path="notifications" element={<Notifications />} />
+          <Route path="settings" element={<AccountSettings />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/" replace />} />

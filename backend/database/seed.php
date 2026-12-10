@@ -107,6 +107,132 @@ $posting(['title' => 'Data Analyst Intern (draft)', 'status' => 'draft', 'publis
     'description' => 'Draft posting.', 'required_skills' => json_encode(['SQL', 'Excel']),
     'deadline' => $d('+25 days'), 'start_date' => $d('+40 days')]);
 
+// --- mentor logins (staff linked to user accounts with role "mentor")
+$staffId = fn(string $email) => (int)$pdo->query("SELECT id FROM staff WHERE email = " . $pdo->quote($email))->fetchColumn();
+$dilan = $staffId('dilan@techlabs.local');
+$sachini = $staffId('sachini@techlabs.local');
+foreach ([[$dilan, 'dilan@techlabs.local', 'Dilan Wickramasinghe'], [$sachini, 'sachini@techlabs.local', 'Sachini Gunawardena']] as [$sid, $e, $n]) {
+    $uid = $mkUser($e, 'mentor', $n);
+    $pdo->prepare("UPDATE staff SET user_id = ? WHERE id = ?")->execute([$uid, $sid]);
+}
+
+// --- company holidays (one in the past inside the running internship, one upcoming)
+$weekday = function (string $date, int $dir = 1) {
+    $x = new DateTime($date);
+    while ((int)$x->format('N') >= 6) $x->modify(($dir > 0 ? '+' : '-') . '1 day');
+    return $x->format('Y-m-d');
+};
+$pastHoliday = $weekday($d('-17 days'));
+$ins('company_holidays', ['company_id' => $tech, 'holiday_date' => $pastHoliday, 'name' => 'Poya Day', 'created_at' => $now]);
+$ins('company_holidays', ['company_id' => $tech, 'holiday_date' => $weekday($d('+12 days')), 'name' => 'Company Foundation Day', 'created_at' => $now]);
+
+// --- two interns already working, so the mentor, attendance, task and certificate screens have data
+$workingDays = function (string $from, string $to) use ($pastHoliday) {
+    $out = [];
+    for ($x = new DateTime($from); $x->format('Y-m-d') <= $to; $x->modify('+1 day')) {
+        $k = $x->format('Y-m-d');
+        if ((int)$x->format('N') < 6 && $k !== $pastHoliday) $out[] = $k;
+    }
+    return $out;
+};
+$mkIntern = function (string $email, string $first, string $last, int $postingId, int $mentor, string $start, string $end, string $status)
+    use ($ins, $mkUser, $now, $hr, $tech) {
+    $u = $mkUser($email, 'student', "$first $last");
+    $ins('student_profiles', ['user_id' => $u, 'first_name' => $first, 'last_name' => $last, 'university' => 'University of Moratuwa',
+        'degree' => 'BSc Information Technology', 'year_of_study' => 3, 'gpa' => 3.2, 'skills' => json_encode(['PHP', 'MySQL', 'Testing']), 'updated_at' => $now]);
+    $app = $ins('applications', ['posting_id' => $postingId, 'student_id' => $u, 'status' => 'offer_accepted', 'created_at' => $now]);
+    $offer = $ins('offers', ['application_id' => $app, 'start_date' => $start, 'end_date' => $end, 'stipend_amount' => 35000, 'reporting_person' => 'Nimali Perera',
+        'location' => 'Colombo', 'acceptance_deadline' => $now, 'status' => 'accepted', 'responded_at' => $now, 'created_by' => $hr, 'created_at' => $now]);
+    $iid = $ins('internships', ['offer_id' => $offer, 'application_id' => $app, 'student_id' => $u, 'company_id' => $tech, 'posting_id' => $postingId,
+        'mentor_staff_id' => $mentor, 'start_date' => $start, 'end_date' => $end, 'status' => $status, 'created_at' => $now,
+        'mid_eval_notified' => 1, 'final_eval_notified' => $status === 'pending_completion' ? 1 : 0]);
+    $ins('mentor_assignments', ['internship_id' => $iid, 'staff_id' => $mentor, 'assigned_by' => $hr, 'created_at' => $now]);
+    foreach ([['awaiting_mentor', 'Offer accepted'], ['active', 'Mentor assigned']] as [$st, $why]) {
+        $ins('internship_status_history', ['internship_id' => $iid, 'from_status' => null, 'to_status' => $st, 'reason' => $why, 'changed_by' => $hr, 'created_at' => $now]);
+    }
+    if ($status === 'pending_completion') $ins('internship_status_history', ['internship_id' => $iid, 'from_status' => 'active', 'to_status' => 'pending_completion', 'reason' => 'End date reached', 'created_at' => $now]);
+    return [$u, $iid];
+};
+$sachiniUser = (int)$pdo->query("SELECT user_id FROM staff WHERE id = $sachini")->fetchColumn();
+$dilanUser = (int)$pdo->query("SELECT user_id FROM staff WHERE id = $dilan")->fetchColumn();
+$fill = function (int $iid, int $mentorUser, array $days, bool $everything) use ($ins, $now, $today) {
+    $titles = ['Set up the local development environment', 'Read the API style guide', 'Build the login endpoint', 'Write unit tests for the auth module',
+        'Document the leave API', 'Fix pagination bug in reports', 'Pair-review a pull request', 'Add input validation to the profile form',
+        'Research caching options', 'Weekly demo to the team'];
+    $cats = ['learning', 'learning', 'development', 'development', 'documentation', 'development', 'review', 'development', 'research', 'meeting'];
+    $n = 0;
+    foreach ($days as $k => $day) {
+        if ($day >= $today) break;
+        $absent = !$everything && $k % 11 === 7;
+        $late = !$everything && $k % 9 === 4;
+        if (!$absent) {
+            $ins('attendance', ['internship_id' => $iid, 'att_date' => $day, 'status' => $late ? 'late' : 'present', 'check_in_at' => "$day 03:" . ($late ? '55' : '20') . ':00',
+                'check_out_at' => "$day 11:40:00", 'source' => 'checkin', 'created_at' => $now]);
+            $missingLog = !$everything && $k % 7 === 5;
+            if (!$missingLog) {
+                $recent = $k >= count(array_filter($days, fn($x) => $x < $today)) - 2;
+                $ins('daily_logs', ['internship_id' => $iid, 'log_date' => $day, 'entries' => json_encode([['task_id' => null, 'description' => 'Worked on assigned tasks and stand-up', 'hours' => 7.5]]),
+                    'summary' => 'Worked on the planned tasks, attended stand-up and noted questions for my mentor.', 'learnings' => 'Learned more about the codebase conventions.',
+                    'plan_tomorrow' => 'Continue with the next task.', 'total_hours' => 7.5, 'status' => $recent ? 'submitted' : 'approved', 'submitted_at' => "$day 12:00:00",
+                    'reviewed_by' => $recent ? null : $mentorUser, 'reviewed_at' => $recent ? null : "$day 13:00:00", 'created_at' => $now]);
+            }
+        }
+        if ($k % 3 === 0) {
+            $t = $titles[$n % count($titles)];
+            $due = $days[min($k + 2, count($days) - 1)];
+            $done = $everything || $due < $today;
+            $status = $done ? ($n % 4 === 3 && !$everything ? 'submitted' : 'approved') : ($day <= $today ? 'in_progress' : 'scheduled');
+            $ins('tasks', ['internship_id' => $iid, 'created_by' => $mentorUser, 'title' => $t, 'description' => "Complete: $t.", 'category' => $cats[$n % count($cats)],
+                'priority' => ['medium', 'high', 'low'][$n % 3], 'scheduled_date' => $day, 'due_date' => $due, 'est_hours' => 6, 'mandatory' => 1,
+                'submission_type' => 'text', 'status' => $status, 'submission_text' => $done ? 'Done — see the merged pull request.' : null,
+                'submitted_at' => $done ? "$due 10:00:00" : null, 'rating' => $status === 'approved' ? 4 + ($n % 2) : null,
+                'review_comment' => $status === 'approved' ? 'Good work.' : null, 'reviewed_by' => $status === 'approved' ? $mentorUser : null,
+                'reviewed_at' => $status === 'approved' ? "$due 12:00:00" : null, 'created_at' => $now]);
+            $n++;
+        }
+    }
+};
+
+// Nethmi: started 6 weeks ago on the Backend posting, mentor Sachini (mid-term evaluation is open).
+$start = (new DateTime($d('-42 days')))->modify('monday this week')->format('Y-m-d');
+$end = (new DateTime($start))->modify('+11 weeks +4 days')->format('Y-m-d');
+[$nethmi, $nethmiInt] = $mkIntern('intern@internfinder.local', 'Nethmi', 'Perera', 2, $sachini, $start, $end, 'active');
+$days = $workingDays($start, $end);
+$fill($nethmiInt, $sachiniUser, $days, false);
+// a few upcoming tasks for this week
+foreach ([['Build the leave request endpoint', 0, 2, 'high'], ['Write API docs for leave', 1, 3, 'medium']] as [$t, $s0, $s1, $pri]) {
+    $fut = array_values(array_filter($days, fn($x) => $x >= $today));
+    if (count($fut) > $s1) $ins('tasks', ['internship_id' => $nethmiInt, 'created_by' => $sachiniUser, 'title' => $t, 'description' => $t . '.', 'category' => 'development',
+        'priority' => $pri, 'scheduled_date' => $fut[$s0], 'due_date' => $fut[$s1], 'est_hours' => 5, 'mandatory' => 1, 'submission_type' => 'link',
+        'status' => 'scheduled', 'acceptance_criteria' => 'Endpoint works, has tests, and is reviewed.', 'created_at' => $now]);
+}
+$ins('feedback_notes', ['internship_id' => $nethmiInt, 'author_id' => $sachiniUser, 'kind' => 'weekly', 'week_start' => (new DateTime($d('-7 days')))->modify('monday this week')->format('Y-m-d'),
+    'strengths' => 'Quick learner, writes clean code.', 'improvements' => 'Ask for help earlier when blocked.', 'goals' => 'Finish the auth module tests.', 'shared' => 1, 'created_at' => $now]);
+$ins('leave_requests', ['internship_id' => $nethmiInt, 'type' => 'academic', 'from_date' => $fut[min(3, count($fut) - 1)] ?? $today, 'to_date' => $fut[min(3, count($fut) - 1)] ?? $today,
+    'half_day' => 0, 'days' => 1, 'reason' => 'University exam.', 'status' => 'pending', 'created_at' => $now]);
+
+// Kavindu: finished yesterday on the QA posting, mentor Dilan, everything submitted and approved -> ready for completion and a certificate.
+$end2 = $weekday($d('-1 day'), -1);
+$start2 = (new DateTime($end2))->modify('-11 weeks -4 days')->format('Y-m-d');
+[$kavindu, $kavInt] = $mkIntern('intern2@internfinder.local', 'Kavindu', 'Rajapaksha', 3, $dilan, $start2, $end2, 'pending_completion');
+$fill($kavInt, $dilanUser, $workingDays($start2, $end2), true);
+$scores = fn(int $base) => json_encode(array_map(fn($c, $k) => ['criterion' => $c, 'score' => min(5, $base + ($k % 2)), 'comment' => 'Consistently good.'],
+    ['Technical skills', 'Problem solving', 'Communication', 'Teamwork', 'Punctuality', 'Initiative', 'Professionalism', 'Learning growth'], range(0, 7)));
+foreach ([['mentor_mid', 4, $dilanUser], ['mentor_final', 4, $dilanUser], ['self_mid', 4, $kavindu], ['self_final', 4, $kavindu]] as [$type, $b, $author]) {
+    $isM = str_starts_with($type, 'mentor');
+    $ins('evaluations', ['internship_id' => $kavInt, 'type' => $type, 'author_id' => $author, 'scores' => $scores($b), 'overall_comment' => 'Strong internship overall.',
+        'recommendation' => $isM ? 'pass_distinction' : null, 'average' => 4.5, 'status' => $isM ? 'approved' : 'submitted', 'submitted_at' => $now,
+        'approved_at' => $isM ? $now : null, 'approved_by' => $isM ? $hr : null, 'metrics' => '{}', 'created_at' => $now]);
+}
+file_put_contents("$storage/final-report.pdf", str_replace('Demo CV - Amaya Fernando', 'Final report - Kavindu R.', $pdf));
+$rep = $ins('files', ['owner_user_id' => $kavindu, 'purpose' => 'final_report', 'original_name' => 'Kavindu-Final-Report.pdf',
+    'stored_name' => 'seed/final-report.pdf', 'mime' => 'application/pdf', 'size' => strlen($pdf), 'created_at' => $now]);
+$ins('internship_files', ['file_id' => $rep, 'internship_id' => $kavInt, 'created_at' => $now]);
+$ins('final_reports', ['internship_id' => $kavInt, 'file_id' => $rep, 'status' => 'approved', 'rating' => 5, 'review_comment' => 'Excellent report.',
+    'reviewed_by' => $dilanUser, 'reviewed_at' => $now, 'submitted_at' => $now, 'created_at' => $now]);
+$ins('student_surveys', ['internship_id' => $kavInt, 'company_rating' => 5, 'mentor_rating' => 5, 'learning_rating' => 4, 'would_recommend' => 1,
+    'comments' => 'Great team.', 'created_at' => $now]);
+
 foreach ([
     'moderate_postings' => '0', 'max_active_applications' => '10', 'offer_acceptance_days' => '7',
 ] as $k => $v) {
@@ -116,3 +242,5 @@ foreach ([
 echo "Seeded demo data. All demo accounts use password: " . DEMO_PASSWORD . "\n";
 echo "  admin@internfinder.local (admin)\n  hr@techlabs.local (company, verified)\n  hr@novaanalytics.local (company, pending)\n";
 echo "  student@internfinder.local (student, complete profile)\n  student2@internfinder.local (student, incomplete profile)\n";
+echo "  intern@internfinder.local (student, active internship)\n  intern2@internfinder.local (student, internship ended - ready to complete)\n";
+echo "  sachini@techlabs.local, dilan@techlabs.local (mentors)\n";

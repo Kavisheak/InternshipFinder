@@ -61,4 +61,10 @@ export function AuthProvider({ children }) {
 // eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = () => useContext(AuthContext)
 
-export const homeFor = (user) => (user ? `/${user.role === 'company' ? 'company' : user.role === 'admin' ? 'admin' : 'student'}` : '/login')
+// eslint-disable-next-line react-refresh/only-export-components
+export const homeFor = (user) => {
+  if (!user) return '/login'
+  if (['company', 'admin', 'mentor'].includes(user.role)) return `/${user.role}`
+  // Interns with a running internship land on their workspace.
+  return ['onboarding', 'active', 'on_hold', 'extended', 'pending_completion'].includes(user.student?.internship?.status) ? '/student/internship' : '/student'
+}

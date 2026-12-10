@@ -26,6 +26,11 @@ $me = function (): ?array {
             'internship' => $i ? ['id' => (int)$i['id'], 'status' => $i['status']] : null,
         ];
     }
+    if ($u['role'] === 'mentor') {
+        $s = Db::one("SELECT s.id, s.designation, s.availability, c.name company_name, c.logo_file_id FROM staff s JOIN companies c ON c.id = s.company_id WHERE s.id = ?", [$u['staff_id']]);
+        $out['mentor'] = ['staff_id' => (int)$s['id'], 'designation' => $s['designation'], 'availability' => $s['availability'],
+            'company_name' => $s['company_name'], 'company_logo' => $s['logo_file_id'] ? (int)$s['logo_file_id'] : null];
+    }
     $out['unread_notifications'] = (int)Db::value("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL", [$u['id']]);
     return $out;
 };

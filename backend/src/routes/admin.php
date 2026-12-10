@@ -206,7 +206,7 @@ $router->get('/admin/settings', function () {
     $out = [];
     foreach (Settings::DEFAULTS as $k => [$def, $type, $label]) {
         $v = Settings::get($k);
-        $out[] = ['key' => $k, 'label' => $label, 'type' => $type, 'value' => $type === 'bool' ? $v === '1' : (int)$v];
+        $out[] = ['key' => $k, 'label' => $label, 'type' => $type, 'value' => $type === 'bool' ? $v === '1' : (in_array($type, ['text', 'time'], true) ? (string)$v : (int)$v)];
     }
     return ['settings' => $out, 'mail_configured' => App\Mailer::configured()];
 }, $A);
@@ -217,7 +217,13 @@ $router->put('/admin/settings', function () {
     foreach (Settings::DEFAULTS as $k => [$def, $type, $label]) {
         if (!array_key_exists($k, $in)) continue;
         if ($type === 'bool') $v = !empty($in[$k]) && $in[$k] !== 'false' ? '1' : '0';
-        else {
+        elseif ($type === 'time') {
+            $v = trim((string)$in[$k]);
+            if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $v)) fail("$label must be a time like 09:15.");
+        } elseif ($type === 'text') {
+            $v = trim((string)$in[$k]);
+            if ($v === '' || mb_strlen($v) > 1000) fail("$label cannot be empty.");
+        } else {
             if (!is_numeric($in[$k]) || (int)$in[$k] < 0 || (int)$in[$k] > 100000) fail("$label must be a positive number.");
             $v = (string)(int)$in[$k];
             if ($v === '0' && !in_array($k, [], true)) fail("$label must be greater than zero.");
@@ -227,6 +233,11 @@ $router->put('/admin/settings', function () {
             Settings::set($k, $v);
             $changed[$k] = [$old, $v];
         }
+    }
+    $w = Settings::int('weight_mentor_evaluation') + Settings::int('weight_logs') + Settings::int('weight_report');
+    if ($w !== 100) {
+        foreach ($changed as $k => [$old]) Settings::set($k, $old);
+        fail("The three final-score weights must add up to 100 (they add up to $w).");
     }
     if ($changed) Audit::log('settings_updated', 'settings', null, array_map(fn($c) => $c[0], $changed), array_map(fn($c) => $c[1], $changed));
     return ['message' => $changed ? 'Settings saved.' : 'Nothing changed.'];

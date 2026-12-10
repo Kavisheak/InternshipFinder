@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { CalendarClock, ClipboardList, GraduationCap, Handshake, Megaphone, Plus, UserCog } from 'lucide-react'
+import { AlertTriangle, Award, CalendarClock, ClipboardList, GraduationCap, Handshake, Inbox, Megaphone, Plus, UserCog } from 'lucide-react'
 import { useApi } from '../../lib/api'
 import { fmtDateTime, fmtRelative, MODE_LABEL } from '../../lib/format'
 import { Alert, Button, Card, EmptyState, Loadable, PageHeader, StatCard, StatusBadge } from '../../components/ui'
@@ -20,6 +20,21 @@ export default function CompanyDashboard() {
               {d.awaiting_mentor > 0 && (
                 <Alert tone="amber" icon={UserCog} title={`${d.awaiting_mentor} intern${d.awaiting_mentor > 1 ? 's are' : ' is'} waiting for a mentor`} action={<Button size="sm" to="/company/mentors">Assign mentors</Button>}>
                   Students accepted your offer. Assign a mentor so onboarding can start.
+                </Alert>
+              )}
+              {d.approvals > 0 && (
+                <Alert tone="blue" icon={Inbox} title={`${d.approvals} item${d.approvals > 1 ? 's' : ''} waiting for your approval`} action={<Button size="sm" to="/company/approvals">Open approvals</Button>}>
+                  Escalated leave, intern requests and mentor evaluations.
+                </Alert>
+              )}
+              {d.at_risk > 0 && (
+                <Alert tone="red" icon={AlertTriangle} title={`${d.at_risk} intern${d.at_risk > 1 ? 's are' : ' is'} at risk`} action={<Button size="sm" variant="secondary" to="/company/interns">View interns</Button>}>
+                  Low attendance, overdue tasks or missing logs.
+                </Alert>
+              )}
+              {(d.pending_completion > 0 || d.certificates_to_issue > 0) && (
+                <Alert tone="green" icon={Award} title="Internships ready to close" action={<Button size="sm" variant="secondary" to="/company/approvals">Review</Button>}>
+                  {d.pending_completion} waiting for completion approval · {d.certificates_to_issue} certificate{d.certificates_to_issue === 1 ? '' : 's'} to issue.
                 </Alert>
               )}
               {d.reschedule_requests > 0 && (

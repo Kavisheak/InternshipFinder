@@ -61,10 +61,35 @@ class Jobs
             Notify::user((int)$i['student_id'], 'internship', 'Your internship has started', 'Welcome aboard! Your internship is now active.', '/student/internship');
         }
 
+        // Daily logs not reviewed within N days are approved automatically (flagged "auto").
+        $cut = gmdate('Y-m-d H:i:s', time() - Settings::int('log_auto_approve_days') * 86400);
+        foreach (Db::all("SELECT l.id, l.log_date, i.student_id FROM daily_logs l JOIN internships i ON i.id = l.internship_id WHERE l.status = 'submitted' AND l.submitted_at < ?", [$cut]) as $l) {
+            Db::update('daily_logs', ['status' => 'approved', 'auto_approved' => 1, 'reviewed_at' => now(), 'updated_at' => now()], 'id = ?', [$l['id']]);
+            Notify::user((int)$l['student_id'], 'log', "Daily log for {$l['log_date']} auto-approved", 'It was not reviewed in time, so it was approved automatically.', '/student/internship?tab=logs');
+        }
+
+        // Overdue tasks: tell the intern once.
+        foreach (Db::all("SELECT t.id, t.title, t.due_date, i.student_id FROM tasks t JOIN internships i ON i.id = t.internship_id
+                          WHERE t.status IN ('scheduled','in_progress','revision_requested') AND t.due_date < ? AND t.overdue_notified = 0 AND i.status IN ('active','extended')", [$today]) as $t) {
+            Db::update('tasks', ['overdue_notified' => 1], 'id = ?', [$t['id']]);
+            Notify::user((int)$t['student_id'], 'task', "Task overdue: {$t['title']}", "It was due on {$t['due_date']}. Submit it or talk to your mentor.", '/student/internship?tab=tasks');
+        }
+
+        // Evaluations due: tell the mentor when the mid-term (50%) and final (last 5 working days) windows open.
+        foreach (Db::all("SELECT id FROM internships WHERE status IN ('active','extended') AND (mid_eval_notified = 0 OR final_eval_notified = 0)") as $r) {
+            $i = Workspace::row((int)$r['id']);
+            foreach (['mid' => 'mid_eval_notified', 'final' => 'final_eval_notified'] as $k => $flag) {
+                if ((int)$i[$flag] || !Workspace::evaluationWindow($i, $k)['open']) continue;
+                Db::update('internships', [$flag => 1], 'id = ?', [$i['id']]);
+                Workspace::notifyMentor($i, 'evaluation', ($k === 'mid' ? 'Mid-term' : 'Final') . " evaluation due for {$i['student_name']}", '', Workspace::mentorLink($i, 'evaluations'), true);
+                if ($k === 'final') Notify::user((int)$i['student_id'], 'internship', 'Your internship is in its final days', 'Upload your final report, fill in the self-assessment and the feedback survey.', '/student/internship?tab=report');
+            }
+        }
+
         // Active / extended internships whose end date passed -> Pending completion
         foreach (Db::all("SELECT id, company_id FROM internships WHERE status IN ('active','extended') AND end_date < ?", [$today]) as $i) {
             Db::tx(fn() => Workflow::internship((int)$i['id'], 'pending_completion', 'End date reached', null));
-            Notify::company((int)$i['company_id'], 'internship', 'An internship reached its end date', 'Review the completion checklist.', '/company/interns');
+            Notify::company((int)$i['company_id'], 'internship', 'An internship reached its end date', 'Review the completion checklist.', '/company/interns/' . $i['id'] . '?tab=completion');
         }
     }
 }

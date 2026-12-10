@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   Bell, Bookmark, Briefcase, Building2, CalendarClock, ClipboardList, FileCheck2, FileText, GraduationCap, LayoutDashboard,
-  LogOut, Menu, ScrollText, Search, Settings, ShieldCheck, UserCircle, UserCog, Users, UsersRound, X, Handshake, Megaphone,
+  LogOut, Menu, ScrollText, Search, Settings, ShieldCheck, UserCircle, UserCog, Users, UsersRound, X, Handshake, Megaphone, Award, Inbox, CalendarDays, ListChecks, Plane,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { api, fileUrl } from '../lib/api'
@@ -27,7 +27,7 @@ function navFor(user) {
           { to: '/student/applications', label: 'My applications', icon: FileText },
           { to: '/student/interviews', label: 'Interviews', icon: CalendarClock },
           { to: '/student/offers', label: 'Offers', icon: Handshake },
-          ...(stage ? [{ to: '/student/internship', label: 'My internship', icon: GraduationCap, highlight: true }] : []),
+          ...(stage && stage !== 'cancelled' ? [{ to: '/student/internship', label: 'My internship', icon: GraduationCap, highlight: true }] : []),
         ],
       },
       {
@@ -57,6 +57,8 @@ function navFor(user) {
         items: [
           { to: '/company/mentors', label: 'Mentor allocation', icon: UserCog },
           { to: '/company/interns', label: 'Interns', icon: GraduationCap },
+          { to: '/company/approvals', label: 'Approvals', icon: Inbox },
+          { to: '/company/certificates', label: 'Certificates', icon: Award },
           { to: '/company/staff', label: 'Staff & departments', icon: UsersRound },
         ],
       },
@@ -70,6 +72,28 @@ function navFor(user) {
       },
     ]
   }
+  if (user.role === 'mentor') {
+    return [
+      { section: 'Overview', items: [{ to: '/mentor', label: 'Dashboard', icon: LayoutDashboard, end: true }] },
+      {
+        section: 'Mentoring',
+        items: [
+          { to: '/mentor/interns', label: 'My interns', icon: GraduationCap },
+          { to: '/mentor/planner', label: 'Task planner', icon: CalendarDays },
+          { to: '/mentor/reviews', label: 'Reviews', icon: ListChecks },
+          { to: '/mentor/leave', label: 'Leave requests', icon: Plane },
+        ],
+      },
+      {
+        section: 'Account',
+        items: [
+          { to: '/mentor/profile', label: 'Profile & availability', icon: UserCircle },
+          { to: '/mentor/notifications', label: 'Notifications', icon: Bell, badge: user.unread_notifications },
+          { to: '/mentor/settings', label: 'Settings', icon: Settings },
+        ],
+      },
+    ]
+  }
   return [
     { section: 'Overview', items: [{ to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true }] },
     {
@@ -79,6 +103,7 @@ function navFor(user) {
         { to: '/admin/users', label: 'Users', icon: Users },
         { to: '/admin/postings', label: 'Posting moderation', icon: FileCheck2 },
         { to: '/admin/internships', label: 'Internships', icon: Briefcase },
+        { to: '/admin/certificates', label: 'Certificates', icon: Award },
       ],
     },
     {
@@ -103,7 +128,7 @@ function Sidebar({ user, onNavigate }) {
         </div>
         <div className="leading-tight">
           <p className="text-[15px] font-bold tracking-tight text-slate-900">InternFinder</p>
-          <p className="text-[11px] font-medium capitalize text-brand-600">{user.role === 'company' ? 'Company portal' : user.role === 'admin' ? 'Administration' : 'Student portal'}</p>
+          <p className="text-[11px] font-medium capitalize text-brand-600">{{ company: 'Company portal', admin: 'Administration', mentor: 'Mentor portal' }[user.role] || 'Student portal'}</p>
         </div>
       </Link>
       <nav className="flex-1 space-y-5 overflow-y-auto px-3 pb-4 pt-2" aria-label="Main">
@@ -155,7 +180,7 @@ function UserCard({ user }) {
         {user.role === 'company' ? <CompanyLogo name={user.company?.name} fileId={user.company?.logo} size="sm" /> : <Avatar name={user.name} src={photo} size="sm" />}
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-slate-900">{user.role === 'company' ? user.company?.name : user.name}</p>
-          <p className="truncate text-xs text-slate-500">{user.email}</p>
+          <p className="truncate text-xs text-slate-500">{user.role === 'mentor' ? user.mentor?.company_name : user.email}</p>
         </div>
         <button
           type="button"

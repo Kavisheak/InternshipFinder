@@ -14,6 +14,18 @@ class Files
      * Store an uploaded file after validating extension, real MIME type and size.
      * Files live outside the web root's public paths and are only served through /api/files/{id}.
      */
+    /** Upload a document or an image, whichever the file is. */
+    public static function uploadAny(string $field, string $purpose): int
+    {
+        $ext = strtolower(pathinfo((string)($_FILES[$field]['name'] ?? ''), PATHINFO_EXTENSION));
+        return self::upload($field, isset(self::TYPES['image'][$ext]) ? 'image' : 'document', $purpose);
+    }
+
+    public static function has(string $field): bool
+    {
+        return isset($_FILES[$field]) && $_FILES[$field]['error'] !== UPLOAD_ERR_NO_FILE;
+    }
+
     public static function upload(string $field, string $kind, string $purpose): int
     {
         if (!isset($_FILES[$field]) || $_FILES[$field]['error'] === UPLOAD_ERR_NO_FILE) fail('Please choose a file to upload.');
@@ -55,6 +67,7 @@ class Files
     {
         if ($user['role'] === 'admin') return true;
         if ((int)$file['owner_user_id'] === $user['id']) return true;
+        if (Workspace::canReadFile((int)$file['id'], $user)) return true;
         if ($user['role'] === 'company' && !empty($user['company_id'])) {
             // Student documents attached to an application to this company
             return (bool)Db::value(

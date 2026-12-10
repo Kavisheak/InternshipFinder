@@ -34,4 +34,12 @@ class Notify
         $owner = Db::value("SELECT owner_user_id FROM companies WHERE id = ?", [$companyId]);
         if ($owner) self::user((int)$owner, $type, $title, $body, $link, $email);
     }
+
+    /** Notify a staff member through their mentor account (if they have one). */
+    public static function staff(?int $staffId, string $type, string $title, string $body = '', string $link = '', bool $email = false): void
+    {
+        if (!$staffId) return;
+        $uid = Db::value("SELECT user_id FROM staff WHERE id = ?", [$staffId]);
+        if ($uid) self::user((int)$uid, $type, $title, $body, $link, $email);
+    }
 }

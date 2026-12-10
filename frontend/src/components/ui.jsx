@@ -242,7 +242,7 @@ export function ProgressBar({ value, className, tone = 'brand' }) {
 
 export function Tabs({ tabs, value, onChange, className }) {
   return (
-    <div className={cx('flex gap-1 overflow-x-auto border-b border-slate-200', className)} role="tablist">
+    <div className={cx('flex gap-1 overflow-x-auto overflow-y-hidden border-b border-slate-200 [scrollbar-width:thin]', className)} role="tablist">
       {tabs.map((t) => (
         <button
           key={t.key}
