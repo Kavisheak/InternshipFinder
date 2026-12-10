@@ -1,0 +1,12 @@
+# InternFinder backend on Apache (XAMPP): http://localhost/InternBackend/api/...
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  # Block direct access to source, storage, database scripts, vendor and dotfiles
+  RewriteRule ^(src|storage|database|vendor)(/|$) - [F,L]
+  RewriteRule (^|/)\. - [F,L]
+  RewriteRule ^composer\.(json|lock)$ - [F,L]
+  # Everything under /api goes to the front controller
+  RewriteRule ^api(/.*)?$ index.php [QSA,L]
+</IfModule>

@@ -1,59 +1,122 @@
-import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
+import { lazy, Suspense } from 'react'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { homeFor, useAuth } from './context/AuthContext'
+import AppShell from './layouts/AppShell'
+import { PageLoader } from './components/ui'
 
-// Pages and Components
-import AdvertismentPage from "./Components/GuestComponents/AdvertismentPage";
-import AuthPage from "./Components/Login_Register/AuthPage";
-import CompanyMain from "./Components/CompanyComponents/CompanyMain";
-import StudentMain from "./Components/StudentComponents/StudentMain";
-import AdminMain from "./Components/AdminComponent/AdminMain";
-import ScrollToTop from "./Components/ScrollToTop";
-import ForgotPasswordPage from "./Components/Login_Register/ForgotPasswordPage";
-import ResetPasswordPage from "./Components/Login_Register/ResetPasswordPage";
-import LearnMore from "./Components/GuestComponents/LearnMore";
+const L = (f) => lazy(f)
+// public
+const Landing = L(() => import('./pages/public/Landing'))
+const Login = L(() => import('./pages/public/Login'))
+const Register = L(() => import('./pages/public/Register'))
+const ForgotPassword = L(() => import('./pages/public/ForgotPassword'))
+const ResetPassword = L(() => import('./pages/public/ResetPassword'))
+const VerifyEmail = L(() => import('./pages/public/VerifyEmail'))
+// shared
+const Notifications = L(() => import('./pages/shared/Notifications'))
+const AccountSettings = L(() => import('./pages/shared/AccountSettings'))
+// student
+const StudentDashboard = L(() => import('./pages/student/Dashboard'))
+const Browse = L(() => import('./pages/student/Browse'))
+const PostingDetail = L(() => import('./pages/student/PostingDetail'))
+const Saved = L(() => import('./pages/student/Saved'))
+const MyApplications = L(() => import('./pages/student/Applications'))
+const MyInterviews = L(() => import('./pages/student/Interviews'))
+const MyOffers = L(() => import('./pages/student/Offers'))
+const MyInternship = L(() => import('./pages/student/Internship'))
+const StudentProfile = L(() => import('./pages/student/Profile'))
+// company
+const CompanyDashboard = L(() => import('./pages/company/Dashboard'))
+const CompanyProfile = L(() => import('./pages/company/Profile'))
+const Staff = L(() => import('./pages/company/Staff'))
+const Postings = L(() => import('./pages/company/Postings'))
+const PostingForm = L(() => import('./pages/company/PostingForm'))
+const Applications = L(() => import('./pages/company/Applications'))
+const ApplicationDetail = L(() => import('./pages/company/ApplicationDetail'))
+const Interviews = L(() => import('./pages/company/Interviews'))
+const Offers = L(() => import('./pages/company/Offers'))
+const Mentors = L(() => import('./pages/company/Mentors'))
+const Interns = L(() => import('./pages/company/Interns'))
+// admin
+const AdminDashboard = L(() => import('./pages/admin/Dashboard'))
+const Companies = L(() => import('./pages/admin/Companies'))
+const Users = L(() => import('./pages/admin/Users'))
+const Moderation = L(() => import('./pages/admin/Moderation'))
+const AdminInternships = L(() => import('./pages/admin/Internships'))
+const Audit = L(() => import('./pages/admin/Audit'))
+const SystemSettings = L(() => import('./pages/admin/Settings'))
 
-// Swiper styles
-import "swiper/css";
-import "swiper/css/autoplay";
-import "swiper/css/pagination";
-import "swiper/css/navigation";
-
-// Auth wrapper
-const RequireAuth = ({ children }) => {
-  const isAuthenticated = !!localStorage.getItem("token");
-  return isAuthenticated ? children : <Navigate to="/login" replace />;
-};
-
-function App() {
-  return (
-    <Router>
-      <ScrollToTop />
-      <Routes>
-        <Route path="/" element={<AdvertismentPage />} />
-        <Route path="/login" element={<AuthPage initialIsLogin={true} />} />
-        <Route path="/register" element={<AuthPage initialIsLogin={false} />} />
-        <Route path="/forgot-password" element={<ForgotPasswordPage/>}/>
-        <Route path="/reset-password" element={<ResetPasswordPage />} />
-        <Route path="/learnmore" element={<LearnMore />} />
-
-        {/* Protected Dashboards */}
-        <Route path="/company/*" element={
-          <RequireAuth>
-            <CompanyMain />
-          </RequireAuth>
-        } />
-        <Route path="/student/*" element={
-          <RequireAuth>
-            <StudentMain />
-          </RequireAuth>
-        } />
-        <Route path="/admin/*" element={
-          <RequireAuth>
-            <AdminMain />
-          </RequireAuth>
-        } />
-      </Routes>
-    </Router>
-  );
+function RequireRole({ role }) {
+  const { user, loading } = useAuth()
+  const location = useLocation()
+  if (loading) return <PageLoader />
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
+  if (user.role !== role) return <Navigate to={homeFor(user)} replace />
+  return <AppShell />
 }
 
-export default App;
+function GuestOnly({ children }) {
+  const { user, loading } = useAuth()
+  if (loading) return <PageLoader />
+  return user ? <Navigate to={homeFor(user)} replace /> : children
+}
+
+export default function App() {
+  return (
+    <Suspense fallback={<PageLoader />}>
+      <Routes>
+        <Route path="/" element={<Landing />} />
+        <Route path="/login" element={<GuestOnly><Login /></GuestOnly>} />
+        <Route path="/register" element={<GuestOnly><Register /></GuestOnly>} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
+        <Route path="/verify-email" element={<VerifyEmail />} />
+
+        <Route path="/student" element={<RequireRole role="student" />}>
+          <Route index element={<StudentDashboard />} />
+          <Route path="browse" element={<Browse />} />
+          <Route path="postings/:id" element={<PostingDetail />} />
+          <Route path="saved" element={<Saved />} />
+          <Route path="applications" element={<MyApplications />} />
+          <Route path="interviews" element={<MyInterviews />} />
+          <Route path="offers" element={<MyOffers />} />
+          <Route path="internship" element={<MyInternship />} />
+          <Route path="profile" element={<StudentProfile />} />
+          <Route path="notifications" element={<Notifications />} />
+          <Route path="settings" element={<AccountSettings />} />
+        </Route>
+
+        <Route path="/company" element={<RequireRole role="company" />}>
+          <Route index element={<CompanyDashboard />} />
+          <Route path="profile" element={<CompanyProfile />} />
+          <Route path="staff" element={<Staff />} />
+          <Route path="postings" element={<Postings />} />
+          <Route path="postings/new" element={<PostingForm />} />
+          <Route path="postings/:id/edit" element={<PostingForm />} />
+          <Route path="applications" element={<Applications />} />
+          <Route path="applications/:id" element={<ApplicationDetail />} />
+          <Route path="interviews" element={<Interviews />} />
+          <Route path="offers" element={<Offers />} />
+          <Route path="mentors" element={<Mentors />} />
+          <Route path="interns" element={<Interns />} />
+          <Route path="notifications" element={<Notifications />} />
+          <Route path="settings" element={<AccountSettings />} />
+        </Route>
+
+        <Route path="/admin" element={<RequireRole role="admin" />}>
+          <Route index element={<AdminDashboard />} />
+          <Route path="companies" element={<Companies />} />
+          <Route path="users" element={<Users />} />
+          <Route path="postings" element={<Moderation />} />
+          <Route path="internships" element={<AdminInternships />} />
+          <Route path="audit" element={<Audit />} />
+          <Route path="settings" element={<SystemSettings />} />
+          <Route path="notifications" element={<Notifications />} />
+          <Route path="account" element={<AccountSettings />} />
+        </Route>
+
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>
+  )
+}

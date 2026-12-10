@@ -1,7 +1,8 @@
 # Dependencies
 node_modules/
-backend/uploads/*
-!backend/uploads/.gitkeep
+# Uploaded files (CVs, logos, documents) and local tool config
+backend/storage/
+.claude/
 
 # Build output
 dist/
