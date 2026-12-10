@@ -2,26 +2,28 @@
 require_once "../../api/sessions.php";
 require_once __DIR__ . '/../../config/Database.php';
 require_once __DIR__ . '/../../config/cors.php';
+require_once __DIR__ . '/../../config/auth.php';
 
 header('Content-Type: application/json');
 
-$data = json_decode(file_get_contents("php://input"), true);
-$mentorId = isset($data['mentor_id']) ? intval($data['mentor_id']) : 0;
-$companyId = isset($data['company_id']) ? intval($data['company_id']) : 0;
-
-if (!$mentorId || !$companyId) {
-    echo json_encode(['success' => false, 'message' => 'Invalid request']);
-    exit;
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    json_fail('Method not allowed', 405);
 }
 
 $db = (new Database())->getConnection();
+$companyId = require_company_id($db);
 
-// Delete allocations for this mentor
-$stmtAlloc = $db->prepare("DELETE FROM mentor_allocations WHERE mentor_id = ? AND company_id = ?");
-$stmtAlloc->execute([$mentorId, $companyId]);
+$data = json_decode(file_get_contents("php://input"), true) ?: [];
+$mentorId = isset($data['mentor_id']) ? intval($data['mentor_id']) : 0;
+if (!$mentorId) {
+    json_fail('Invalid request');
+}
 
-// Delete mentor
+$db->beginTransaction();
+$db->prepare("DELETE FROM mentor_allocations WHERE mentor_id = ? AND company_id = ?")->execute([$mentorId, $companyId]);
 $stmt = $db->prepare("DELETE FROM mentors WHERE id = ? AND company_id = ?");
-$success = $stmt->execute([$mentorId, $companyId]);
+$stmt->execute([$mentorId, $companyId]);
+$deleted = $stmt->rowCount() > 0;
+$db->commit();
 
-echo json_encode(['success' => $success]);
+echo json_encode(['success' => $deleted, 'message' => $deleted ? 'Mentor removed' : 'Mentor not found']);

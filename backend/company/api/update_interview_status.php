@@ -1,6 +1,8 @@
 <?php
 require_once '../../config/Database.php';
 require_once '../../api/sessions.php';
+require_once __DIR__ . '/../../config/cors.php';
+require_once __DIR__ . '/../../config/auth.php';
 
 header('Content-Type: application/json');
 
@@ -30,15 +32,46 @@ if (!$interviewId || !$status || !in_array($status, $allowedStatuses)) {
 
 try {
     $db = (new Database())->getConnection();
-    if ($feedback !== null) {
-        $stmt = $db->prepare("UPDATE interview_schedule SET status = ?, company_feedback = ? WHERE id = ?");
-        $stmt->execute([$status, $feedback, $interviewId]);
-    } else {
-        $stmt = $db->prepare("UPDATE interview_schedule SET status = ? WHERE id = ?");
-        $stmt->execute([$status, $interviewId]);
+    $companyId = require_company_id($db);
+
+    // The interview must belong to this company
+    $own = $db->prepare("SELECT status, company_feedback, CONCAT(interview_date, ' ', interview_time) AS starts_at FROM interview_schedule WHERE id = ? AND company_id = ?");
+    $own->execute([$interviewId, $companyId]);
+    $current = $own->fetch(PDO::FETCH_ASSOC);
+    if (!$current) {
+        echo json_encode(['success' => false, 'message' => 'Interview not found']);
+        exit;
+    }
+    if ($status !== 'pending' && strtotime($current['starts_at']) > time()) {
+        echo json_encode(['success' => false, 'message' => 'You can only record a result after the interview has taken place']);
+        exit;
     }
 
-    if ($stmt->rowCount() > 0) {
+    $statusChanged = $current['status'] !== $status;
+    if ($feedback !== null) {
+        $stmt = $db->prepare("UPDATE interview_schedule SET status = ?, company_feedback = ?, updated_at = NOW() WHERE id = ? AND company_id = ?");
+        $stmt->execute([$status, $feedback, $interviewId, $companyId]);
+    } else {
+        $stmt = $db->prepare("UPDATE interview_schedule SET status = ?, updated_at = NOW() WHERE id = ? AND company_id = ?");
+        $stmt->execute([$status, $interviewId, $companyId]);
+    }
+
+    // If the result changes away from "accepted", drop any mentor allocation for that post
+    if ($statusChanged && $current['status'] === 'accepted') {
+        $db->prepare("
+            DELETE ma FROM mentor_allocations ma
+            JOIN interview_schedule iv ON iv.student_id = ma.student_id AND iv.company_id = ma.company_id
+            JOIN internship i ON i.Internship_Id = iv.internship_id AND i.title = ma.post
+            WHERE iv.id = ?
+        ")->execute([$interviewId]);
+    }
+
+    if (!$statusChanged) {
+        echo json_encode(['success' => true, 'message' => 'Feedback saved']);
+        exit;
+    }
+
+    {
         // Fetch student and internship info
         $stmt2 = $db->prepare(
             "SELECT s.Student_Id, s.fname, s.lname, i.title AS internship_title, c.company_name
@@ -82,8 +115,6 @@ try {
         }
 
         echo json_encode(['success' => true, 'message' => 'Interview status and feedback updated']);
-    } else {
-        echo json_encode(['success' => false, 'message' => 'No changes made or invalid interview ID']);
     }
 } catch (Exception $e) {
     echo json_encode(['success' => false, 'message' => $e->getMessage()]);

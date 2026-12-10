@@ -3,105 +3,106 @@ require_once __DIR__ . '/../../config/Database.php';
 require_once __DIR__ . '/../models/Interview.php';
 require_once __DIR__ . '/../../api/sessions.php';
 require_once __DIR__ . '/../../config/cors.php';
+require_once __DIR__ . '/../../config/auth.php';
 
 header('Content-Type: application/json');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    echo json_encode(['success' => false, 'message' => 'Invalid request']);
-    exit;
-}
-
-$data = json_decode(file_get_contents('php://input'), true);
-
-$userId = $_SESSION['user_id'] ?? null;
-if (!$userId || $_SESSION['role'] !== 'company') {
-    echo json_encode(['success' => false, 'message' => 'Unauthorized']);
-    exit;
+    json_fail('Invalid request', 405);
 }
 
 $db = (new Database())->getConnection();
+$companyId = require_company_id($db);
 
-// Get company id
-$stmt = $db->prepare("SELECT Com_Id FROM company WHERE User_Id = ?");
-$stmt->execute([$userId]);
-$row = $stmt->fetch(PDO::FETCH_ASSOC);
-if (!$row) {
-    echo json_encode(['success' => false, 'message' => 'Company not found']);
-    exit;
+$data = json_decode(file_get_contents('php://input'), true) ?: [];
+$applicationId = intval($data['candidate']['Application_Id'] ?? 0);
+$type = $data['type'] ?? '';
+$date = $data['date'] ?? '';
+$time = $data['time'] ?? '';
+$meetingLink = trim($data['meetingLink'] ?? '') ?: null;
+$location = trim($data['location'] ?? '') ?: null;
+
+if (!$applicationId || !in_array($type, ['online', 'onsite'], true)) {
+    json_fail('Missing or invalid interview details');
 }
-$companyId = $row['Com_Id'];
+$dt = DateTime::createFromFormat('Y-m-d H:i', "$date " . substr($time, 0, 5));
+if (!$dt) {
+    json_fail('Invalid interview date or time');
+}
+if ($dt < new DateTime()) {
+    json_fail('Interview date and time must be in the future');
+}
+if ($type === 'online' && !$meetingLink) {
+    json_fail('Meeting link is required for online interviews');
+}
+if ($type === 'onsite' && !$location) {
+    json_fail('Location is required for onsite interviews');
+}
+
+// Load the application from the DB: it must belong to this company and be shortlisted.
+// Student and internship ids come from here, not from the request.
+$stmt = $db->prepare("
+    SELECT a.Application_Id, a.Student_Id, a.Internship_Id, a.status,
+           s.fname, s.lname, c.company_name, i.title
+    FROM application a
+    JOIN internship i ON a.Internship_Id = i.Internship_Id
+    JOIN company c ON i.Company_Id = c.Com_Id
+    JOIN student s ON a.Student_Id = s.Student_Id
+    WHERE a.Application_Id = ? AND i.Company_Id = ?
+");
+$stmt->execute([$applicationId, $companyId]);
+$info = $stmt->fetch(PDO::FETCH_ASSOC);
+if (!$info) {
+    json_fail('Application not found', 404);
+}
+if (strcasecmp($info['status'], 'Shortlisted') !== 0) {
+    json_fail('Only shortlisted candidates can be scheduled for an interview');
+}
 
 $interview = new Interview($db);
 
-// Check if interview already existed (reschedule) BEFORE upsert
+// Was there already an interview (i.e. this is a reschedule)?
 $stmtCheck = $db->prepare("SELECT id FROM interview_schedule WHERE application_id = ?");
-$stmtCheck->execute([$data['candidate']['Application_Id']]);
-$existingInterview = $stmtCheck->fetch(PDO::FETCH_ASSOC);
+$stmtCheck->execute([$applicationId]);
+$existingInterviewId = $stmtCheck->fetchColumn();
+
+$pendingRequestId = false;
+if ($existingInterviewId) {
+    $stmtReq = $db->prepare("SELECT id FROM reschedule_requests WHERE interview_id = ? AND status = 'pending' ORDER BY requested_at DESC LIMIT 1");
+    $stmtReq->execute([$existingInterviewId]);
+    $pendingRequestId = $stmtReq->fetchColumn();
+}
 
 $success = $interview->upsertInterview(
-    $data['candidate']['Application_Id'],
-    $data['candidate']['id'],
+    $applicationId,
+    $info['Student_Id'],
     $companyId,
-    $data['candidate']['Internship_Id'],
-    $data['type'],
-    $data['date'],
-    $data['time'],
-    $data['meetingLink'],
-    $data['location']
+    $info['Internship_Id'],
+    $type,
+    $date,
+    $dt->format('H:i:s'),
+    $meetingLink,
+    $location
 );
 
-if ($success) {
-    require_once __DIR__ . '/../../students/models/StudentNotification.php';
-
-    // Get student and internship/company info
-    $stmt = $db->prepare("SELECT s.Student_Id, s.fname, s.lname, c.company_name, i.title 
-        FROM student s
-        JOIN application a ON a.Student_Id = s.Student_Id
-        JOIN internship i ON a.Internship_Id = i.Internship_Id
-        JOIN company c ON i.Company_Id = c.Com_Id
-        WHERE s.Student_Id = :student_id AND a.Application_Id = :application_id");
-    $stmt->execute([
-        ':student_id' => $data['candidate']['id'],
-        ':application_id' => $data['candidate']['Application_Id']
-    ]);
-    $info = $stmt->fetch(PDO::FETCH_ASSOC);
-
-    if ($info) {
-        $studentId = $info['Student_Id'];
-        $companyName = $info['company_name'];
-        $internshipTitle = $info['title'];
-        $studentName = trim($info['fname'] . " " . $info['lname']);
-        $interviewDate = $data['date'];
-        $interviewTime = $data['time'];
-
-        $notif = new StudentNotification($db);
-
-        // If interview existed before, it's a reschedule
-        if ($existingInterview && $existingInterview['id']) {
-            // This is a reschedule (could be from a request)
-            // Check if there is a pending reschedule request for this interview
-            $stmtReq = $db->prepare("SELECT rr.id FROM reschedule_requests rr
-                JOIN interview_schedule iv ON rr.interview_id = iv.id
-                WHERE iv.application_id = ? AND rr.status = 'pending'
-                ORDER BY rr.requested_at DESC LIMIT 1");
-            $stmtReq->execute([$data['candidate']['Application_Id']]);
-            $rescheduleReq = $stmtReq->fetch(PDO::FETCH_ASSOC);
-
-            if ($rescheduleReq) {
-                // Notify accepted
-                $notif->notifyRescheduleAccepted($studentId, $studentName, $internshipTitle, $companyName, $interviewDate, $interviewTime);
-            } else {
-                // Normal reschedule (not from request)
-                $notif->notifyInterviewReschedule($studentId, $studentName, $internshipTitle, $companyName, $interviewDate, $interviewTime);
-            }
-        } else {
-            $notif->notifyInterviewSchedule($studentId, $studentName, $internshipTitle, $companyName, $interviewDate, $interviewTime);
-        }
-    }
-
-    echo json_encode(['success' => true, 'message' => 'Interview scheduled/updated successfully']);
-    exit;
-} else {
-    echo json_encode(['success' => false, 'message' => 'Failed to schedule/update interview']);
-    exit;
+if (!$success) {
+    json_fail('Failed to schedule/update interview', 500);
 }
+
+require_once __DIR__ . '/../../students/models/StudentNotification.php';
+$notif = new StudentNotification($db);
+$studentName = trim($info['fname'] . " " . $info['lname']);
+
+if ($existingInterviewId) {
+    if ($pendingRequestId) {
+        // Rescheduling answers the student's pending request
+        $interview->updateRescheduleStatus($pendingRequestId, 'accepted');
+        $notif->notifyRescheduleAccepted($info['Student_Id'], $studentName, $info['title'], $info['company_name'], $date, $time);
+    } else {
+        $notif->notifyInterviewReschedule($info['Student_Id'], $studentName, $info['title'], $info['company_name'], $date, $time);
+    }
+} else {
+    $notif->notifyInterviewSchedule($info['Student_Id'], $studentName, $info['title'], $info['company_name'], $date, $time);
+}
+
+echo json_encode(['success' => true, 'message' => 'Interview scheduled/updated successfully']);

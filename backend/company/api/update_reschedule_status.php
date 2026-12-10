@@ -3,6 +3,7 @@ require_once __DIR__ . '/../../config/Database.php';
 require_once __DIR__ . '/../models/Interview.php';
 require_once __DIR__ . '/../../api/sessions.php';
 require_once __DIR__ . '/../../config/cors.php';
+require_once __DIR__ . '/../../config/auth.php';
 
 header('Content-Type: application/json');
 
@@ -25,6 +26,13 @@ $status = $data['status'] ?? null;
 if (!$requestId || !in_array($status, ['accepted', 'rejected'])) {
     echo json_encode(['success' => false, 'message' => 'Missing or invalid data']);
     exit;
+}
+
+$companyId = require_company_id($db);
+$own = $db->prepare("SELECT 1 FROM reschedule_requests rr JOIN interview_schedule iv ON rr.interview_id = iv.id WHERE rr.id = ? AND iv.company_id = ?");
+$own->execute([$requestId, $companyId]);
+if (!$own->fetchColumn()) {
+    json_fail('Reschedule request not found', 404);
 }
 
 $success = $interviewModel->updateRescheduleStatus($requestId, $status);

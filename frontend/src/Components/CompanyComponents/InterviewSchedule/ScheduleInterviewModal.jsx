@@ -16,7 +16,7 @@ function ScheduleInterviewModal({ open, onClose, candidate, onSchedule, companyI
 
   useEffect(() => {
     if (!companyId) return;
-    fetch(`http://localhost/InternBackend/company/api/get_internship_posts.php?company_id=${companyId}`)
+    fetch("http://localhost/InternBackend/company/api/get_internship_posts.php", { credentials: "include" })
       .then(res => res.json())
       .then(data => setInternships(Array.isArray(data) ? data : []))
       .catch(() => setInternships([]));

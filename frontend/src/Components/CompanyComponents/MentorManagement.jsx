@@ -34,7 +34,8 @@ const MentorManagement = () => {
       if (!companyId) return;
       try {
         const res = await axios.get(
-          `http://localhost/InternBackend/company/api/get_internship_posts.php?company_id=${companyId}`
+          "http://localhost/InternBackend/company/api/get_internship_posts.php",
+          { withCredentials: true }
         );
         setInternshipPosts(res.data || []);
         if (res.data && res.data.length > 0) {
@@ -53,7 +54,8 @@ const MentorManagement = () => {
       if (!companyId) return;
       try {
         const res = await axios.get(
-          `http://localhost/InternBackend/company/api/get_mentors.php?company_id=${companyId}`
+          "http://localhost/InternBackend/company/api/get_mentors.php",
+          { withCredentials: true }
         );
         setMentors(res.data || []);
       } catch (err) {
@@ -101,12 +103,15 @@ const MentorManagement = () => {
     }
 
     try {
-      const res = await axios.post("http://localhost/InternBackend/company/api/add_mentor.php", {
-        company_id: companyId,
-        name: mentorName.trim(),
-        email: mentorEmail.trim(),
-        expertise: mentorExpertise,
-      });
+      const res = await axios.post(
+        "http://localhost/InternBackend/company/api/add_mentor.php",
+        {
+          name: mentorName.trim(),
+          email: mentorEmail.trim(),
+          expertise: mentorExpertise,
+        },
+        { withCredentials: true }
+      );
       if (res.data.success) {
         setMentors([res.data.mentor, ...mentors]);
         setMentorName("");
@@ -142,7 +147,8 @@ const MentorManagement = () => {
                 try {
                   const res = await axios.post(
                     "http://localhost/InternBackend/company/api/delete_mentor.php",
-                    { mentor_id: mentorId, company_id: companyId }
+                    { mentor_id: mentorId },
+                    { withCredentials: true }
                   );
                   if (res.data.success) {
                     setMentors(mentors.filter((m) => m.id !== mentorId));

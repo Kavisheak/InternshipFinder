@@ -21,6 +21,29 @@ class Application {
         return $stmt->fetchColumn() ? true : false;
     }
 
+    /**
+     * Returns null if the internship is open for applications, otherwise a reason string.
+     */
+    public function getApplyBlockReason($internshipId) {
+        $stmt = $this->db->prepare("
+            SELECT i.is_active, i.deadline, i.application_limit,
+                   (SELECT COUNT(*) FROM application a WHERE a.Internship_Id = i.Internship_Id) AS applied
+            FROM internship i WHERE i.Internship_Id = ?
+        ");
+        $stmt->execute([$internshipId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row || !(int)$row['is_active']) {
+            return "This internship is no longer available";
+        }
+        if ($row['deadline'] && $row['deadline'] < date('Y-m-d')) {
+            return "The application deadline for this internship has passed";
+        }
+        if ((int)$row['application_limit'] > 0 && (int)$row['applied'] >= (int)$row['application_limit']) {
+            return "This internship has reached its application limit";
+        }
+        return null;
+    }
+
     public function apply($studentId, $internshipId, $preferredCv = null) {
         // If no preferred CV, get student's profile CV
         if (!$preferredCv) {

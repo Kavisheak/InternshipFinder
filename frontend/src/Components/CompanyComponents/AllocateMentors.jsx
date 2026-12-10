@@ -44,7 +44,8 @@ const AllocateMentors = () => {
     const fetchMentors = async () => {
       try {
         const res = await axios.get(
-          `http://localhost/InternBackend/company/api/get_mentors.php?company_id=${companyId}`
+          "http://localhost/InternBackend/company/api/get_mentors.php",
+          { withCredentials: true }
         );
         setMentors(Array.isArray(res.data) ? res.data : []);
       } catch (err) {
@@ -64,7 +65,8 @@ const AllocateMentors = () => {
     const fetchStudents = async () => {
       try {
         const res = await axios.get(
-          `http://localhost/InternBackend/company/api/get_accepted_students.php?company_id=${companyId}`
+          "http://localhost/InternBackend/company/api/get_accepted_students.php",
+          { withCredentials: true }
         );
         setStudents(Array.isArray(res.data) ? res.data : []);
       } catch (err) {
@@ -81,9 +83,10 @@ const AllocateMentors = () => {
     const fetchAllocations = async () => {
       try {
         const res = await axios.get(
-          `http://localhost/InternBackend/company/api/get_mentor_allocations.php?company_id=${companyId}`
+          "http://localhost/InternBackend/company/api/get_mentor_allocations.php",
+          { withCredentials: true }
         );
-        setAllocations(res.data || {});
+        setAllocations(res.data && typeof res.data === "object" && !Array.isArray(res.data) ? res.data : {});
       } catch (err) {
         setAllocations({});
       }
@@ -91,10 +94,17 @@ const AllocateMentors = () => {
     fetchAllocations();
   }, [companyId, students.length, mentors.length]);
 
+  const isAllocated = (student) => {
+    const mentorId = allocations[`${student.id}-${student.post}`];
+    return !!mentorId && mentors.some(m => String(m.id) === String(mentorId));
+  };
+
   // Allocation logic: only allocate students not already allocated
   const handleRandomAllocate = async () => {
-    let newAllocations = { ...allocations };
-    const posts = [...new Set(students.map(s => s.post))];
+    const newAllocations = {};
+    const unallocated = students.filter(s => !isAllocated(s));
+    const posts = [...new Set(unallocated.map(s => s.post))];
+    const postsWithoutMentor = [];
 
     posts.forEach(post => {
       // Only mentors with matching expertise
@@ -106,15 +116,13 @@ const AllocateMentors = () => {
         )
       );
       const studentsForPost = shuffle(
-        students.filter(
+        unallocated.filter(
           s => s.post && s.post.trim().toLowerCase() === post.trim().toLowerCase()
         )
       );
 
       if (mentorsForPost.length === 0) {
-        studentsForPost.forEach(student => {
-          newAllocations[`${student.id}-${student.post}`] = null;
-        });
+        postsWithoutMentor.push(post);
         return;
       }
 
@@ -124,29 +132,34 @@ const AllocateMentors = () => {
       });
     });
 
+    if (postsWithoutMentor.length > 0) {
+      toast.error(
+        `No mentor with matching expertise for: ${postsWithoutMentor.join(", ")}. Add one in Mentor Management.`
+      );
+    }
+    if (Object.keys(newAllocations).length === 0) return;
+
     setSaving(true);
     try {
-      await axios.post(
+      const res = await axios.post(
         "http://localhost/InternBackend/company/api/save_mentor_allocations.php",
-        { allocations: newAllocations, company_id: companyId },
-        { headers: { "Content-Type": "application/json" } }
+        { allocations: newAllocations },
+        { withCredentials: true }
       );
-      setAllocations(newAllocations);
+      if (res.data && res.data.success) {
+        setAllocations(prev => ({ ...prev, ...newAllocations }));
+        toast.success(`Allocated ${res.data.saved} student(s).`);
+      } else {
+        toast.error((res.data && res.data.message) || "Failed to save allocations.");
+      }
     } catch (err) {
-      // Optionally show error
+      toast.error(err.response?.data?.message || "Failed to save allocations.");
     }
     setSaving(false);
   };
 
-  const allAllocated = students.every(s => {
-    const mentorId = allocations[`${s.id}-${s.post}`];
-    return mentorId && mentors.some(m => String(m.id) === String(mentorId));
-  });
-
-  const anyAllocated = students.some(s => {
-    const mentorId = allocations[`${s.id}-${s.post}`];
-    return mentorId && mentors.some(m => String(m.id) === String(mentorId));
-  });
+  const allAllocated = students.length > 0 && students.every(isAllocated);
+  const anyAllocated = students.some(isAllocated);
 
   let content;
   try {
@@ -208,10 +221,12 @@ const AllocateMentors = () => {
               try {
                 const res = await axios.post(
                   "http://localhost/InternBackend/company/api/send_mentor_allocation_mails.php",
-                  new URLSearchParams({ company_id: companyId }),
-                  { headers: { "Content-Type": "application/x-www-form-urlencoded" } }
+                  {},
+                  { withCredentials: true }
                 );
-                if (res.data && res.data.success) {
+                if (res.data && res.data.success && res.data.mentors_emailed + res.data.students_emailed === 0) {
+                  toast(res.data.message || "No new allocations to email.");
+                } else if (res.data && res.data.success) {
                   toast.success(
                     `Emails sent!\nMentors: ${res.data.mentors_emailed}\nStudents: ${res.data.students_emailed}`,
                     {
@@ -230,7 +245,7 @@ const AllocateMentors = () => {
                     }
                   );
                 } else {
-                  toast.error("Failed to send emails.", {
+                  toast.error((res.data && res.data.message) || "Failed to send emails.", {
                     style: {
                       background: "#002147",
                       color: "#fff",
@@ -246,7 +261,7 @@ const AllocateMentors = () => {
                   });
                 }
               } catch (err) {
-                alert("Failed to send emails.", err);
+                toast.error(err.response?.data?.message || "Failed to send emails.");
               }
               setSaving(false);
             }}

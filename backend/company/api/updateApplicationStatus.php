@@ -33,9 +33,31 @@ if ($appId <= 0 || $status === "") {
     exit;
 }
 
+$allowedStatuses = ['Pending', 'Reviewing', 'Shortlisted', 'Rejected'];
+if (!in_array($status, $allowedStatuses, true)) {
+    http_response_code(400);
+    echo json_encode(["success" => false, "message" => "Invalid status"]);
+    exit;
+}
+
 try {
     $db = (new Database())->getConnection();
     $appModel = new Application($db);
+
+    // The application must belong to one of this company's internships
+    $companyId = $appModel->getCompanyIdByUserId($_SESSION['user_id']);
+    $own = $db->prepare("SELECT a.status FROM application a JOIN internship i ON a.Internship_Id = i.Internship_Id WHERE a.Application_Id = ? AND i.Company_Id = ?");
+    $own->execute([$appId, $companyId]);
+    $current = $own->fetchColumn();
+    if ($current === false) {
+        http_response_code(404);
+        echo json_encode(["success" => false, "message" => "Application not found"]);
+        exit;
+    }
+    if ($current === $status) {
+        echo json_encode(["success" => true, "message" => "Status unchanged"]);
+        exit;
+    }
 
     $success = $appModel->updateStatus($appId, $status);
     if ($success) {

@@ -14,11 +14,16 @@ class Internship
 
     private function getCompanyId()
     {
-        $stmt = $this->db->prepare("SELECT Com_Id FROM Company WHERE User_Id = :user_id");
+        $stmt = $this->db->prepare("SELECT Com_Id FROM company WHERE User_Id = :user_id");
         $stmt->bindParam(':user_id', $this->user_id);
         $stmt->execute();
         $company = $stmt->fetch(PDO::FETCH_ASSOC);
         return $company ? $company['Com_Id'] : null;
+    }
+
+    public function hasCompany()
+    {
+        return !empty($this->company_id);
     }
 
     public function createOrUpdate($data)
@@ -38,7 +43,7 @@ class Internship
 
         if (!empty($data['id'])) {
             // Update
-            $query = "UPDATE Internship SET 
+            $query = "UPDATE internship SET 
                         title = :title,
                         location = :location,
                         internship_type = :internship_type,
@@ -55,7 +60,7 @@ class Internship
             $stmt->bindParam(':id', $data['id'], PDO::PARAM_INT);
         } else {
             // Insert
-            $query = "INSERT INTO Internship 
+            $query = "INSERT INTO internship 
                         (title, location, internship_type, salary, duration, description, requirements, deadline, application_limit, working_hours, Company_Id)
                       VALUES 
                         (:title, :location, :internship_type, :salary, :duration, :description, :requirements, :deadline, :application_limit, :working_hours, :company_id)";
@@ -74,13 +79,13 @@ class Internship
     public function getAll()
     {
         $query = "SELECT 
-                    Internship.*, 
-                    Company.company_name AS company,
-                    (SELECT COUNT(*) FROM Application WHERE Internship_Id = Internship.Internship_Id) AS applicants
-                  FROM Internship
-                  INNER JOIN Company ON Internship.Company_Id = Company.Com_Id
-                  WHERE Internship.is_active = 1 AND Internship.Company_Id = :company_id
-                  ORDER BY Internship.updated_at DESC";
+                    internship.*, 
+                    company.company_name AS company,
+                    (SELECT COUNT(*) FROM application WHERE Internship_Id = internship.Internship_Id) AS applicants
+                  FROM internship
+                  INNER JOIN company ON internship.Company_Id = company.Com_Id
+                  WHERE internship.is_active = 1 AND internship.Company_Id = :company_id
+                  ORDER BY internship.updated_at DESC";
         $stmt = $this->db->prepare($query);
         $stmt->bindParam(':company_id', $this->company_id);
         $stmt->execute();
@@ -101,7 +106,7 @@ class Internship
                     deadline,
                     application_limit,
                     working_hours
-                  FROM Internship
+                  FROM internship
                   WHERE Internship_Id = :id AND Company_Id = :company_id AND is_active = 1
                   LIMIT 1";
         $stmt = $this->db->prepare($query);
@@ -113,7 +118,7 @@ class Internship
 
     public function delete($id)
     {
-        $stmt = $this->db->prepare("DELETE FROM Internship WHERE Internship_Id = :id AND Company_Id = :company_id");
+        $stmt = $this->db->prepare("DELETE FROM internship WHERE Internship_Id = :id AND Company_Id = :company_id");
         $stmt->bindParam(':id', $id);
         $stmt->bindParam(':company_id', $this->company_id);
         $stmt->execute();

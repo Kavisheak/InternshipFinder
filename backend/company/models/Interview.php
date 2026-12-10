@@ -64,6 +64,7 @@ class Interview
                     interview_time = ?,
                     meeting_link = ?,
                     location = ?,
+                    status = 'pending',
                     updated_at = NOW()
                  WHERE application_id = ?"
             );

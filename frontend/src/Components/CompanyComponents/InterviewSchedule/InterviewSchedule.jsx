@@ -34,7 +34,7 @@ const InterviewSchedule = () => {
   // Step 2: Fetch internships for this company
   useEffect(() => {
     if (!companyId) return;
-    fetch(`http://localhost/InternBackend/company/api/get_internship_posts.php?company_id=${companyId}`)
+    fetch("http://localhost/InternBackend/company/api/get_internship_posts.php", { credentials: "include" })
       .then(res => res.json())
       .then(data => {
         if (Array.isArray(data)) {

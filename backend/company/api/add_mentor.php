@@ -2,21 +2,27 @@
 require_once "../../api/sessions.php";
 require_once __DIR__ . '/../../config/Database.php';
 require_once __DIR__ . '/../../config/cors.php';
-require_once __DIR__ . '/../models/Internship.php'; // adjust path as needed
+require_once __DIR__ . '/../../config/auth.php';
 
 header('Content-Type: application/json');
-$data = json_decode(file_get_contents("php://input"), true);
 
-$db = (new Database())->getConnection(); // <-- ADD THIS LINE
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    json_fail('Method not allowed', 405);
+}
 
-$companyId = isset($data['company_id']) ? intval($data['company_id']) : 0;
+$db = (new Database())->getConnection();
+$companyId = require_company_id($db);
+
+$data = json_decode(file_get_contents("php://input"), true) ?: [];
 $name = trim($data['name'] ?? '');
 $email = trim($data['email'] ?? '');
 $expertise = trim($data['expertise'] ?? '');
 
-if (!$companyId || !$name || !$email || !$expertise) {
-    echo json_encode(['success' => false, 'message' => 'Missing required fields']);
-    exit;
+if (!$name || !$email || !$expertise) {
+    json_fail('Missing required fields');
+}
+if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+    json_fail('Invalid mentor email');
 }
 
 // Prevent same email for different names
@@ -24,29 +30,22 @@ $stmt = $db->prepare("SELECT name FROM mentors WHERE company_id = ? AND email = 
 $stmt->execute([$companyId, $email]);
 $existing = $stmt->fetch(PDO::FETCH_ASSOC);
 if ($existing && strtolower($existing['name']) !== strtolower($name)) {
-    echo json_encode(['success' => false, 'message' => 'This email is already used by another mentor name!']);
-    exit;
+    json_fail('This email is already used by another mentor name!');
 }
 
-// Prevent duplicate (same name, email, expertise)
-$stmt = $db->prepare("SELECT id FROM mentors WHERE company_id = ? AND name = ? AND email = ? AND expertise = ?");
-$stmt->execute([$companyId, $name, $email, $expertise]);
+// Prevent duplicate (same email + expertise; matches the unique key)
+$stmt = $db->prepare("SELECT id FROM mentors WHERE company_id = ? AND email = ? AND expertise = ?");
+$stmt->execute([$companyId, $email, $expertise]);
 if ($stmt->fetch()) {
-    echo json_encode(['success' => false, 'message' => 'Mentor already exists for this expertise']);
-    exit;
+    json_fail('Mentor already exists for this expertise');
 }
 
-// Insert mentor
 $stmt = $db->prepare("INSERT INTO mentors (company_id, name, email, expertise) VALUES (?, ?, ?, ?)");
-$success = $stmt->execute([$companyId, $name, $email, $expertise]);
+$stmt->execute([$companyId, $name, $email, $expertise]);
 
-if ($success) {
-    echo json_encode(['success' => true, 'mentor' => [
-        'id' => $db->lastInsertId(),
-        'name' => $name,
-        'email' => $email,
-        'expertise' => $expertise
-    ]]);
-} else {
-    echo json_encode(['success' => false, 'message' => 'Failed to add mentor']);
-}
+echo json_encode(['success' => true, 'mentor' => [
+    'id' => $db->lastInsertId(),
+    'name' => $name,
+    'email' => $email,
+    'expertise' => $expertise
+]]);

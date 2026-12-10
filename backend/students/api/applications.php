@@ -41,7 +41,18 @@ try {
         exit;
     }
 
-    $preferredCv = isset($data['preferred_cv']) && $data['preferred_cv'] ? $data['preferred_cv'] : null;
+    $blockReason = $app->getApplyBlockReason($internshipId);
+    if ($blockReason) {
+        echo json_encode(["success" => false, "message" => $blockReason]);
+        exit;
+    }
+
+    // Only accept CV paths produced by upload_cv.php; otherwise fall back to the profile CV
+    $preferredCv = null;
+    if (!empty($data['preferred_cv']) && is_string($data['preferred_cv'])
+        && preg_match('#^/?(InternBackend/)?uploads/student_cvs/cv_[A-Za-z0-9_]+\.(pdf|docx?)$#', $data['preferred_cv'])) {
+        $preferredCv = ltrim(preg_replace('#^/?InternBackend/#', '', $data['preferred_cv']), '/');
+    }
     if ($app->apply($studentId, $internshipId, $preferredCv)) {
         echo json_encode(["success" => true, "message" => "Application submitted successfully"]);
     } else {

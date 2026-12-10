@@ -41,6 +41,14 @@ if (!$interviewId || !$reasonType || !$reasonText) {
     exit;
 }
 
+// The interview must belong to this student
+$own = $db->prepare("SELECT 1 FROM interview_schedule WHERE id = ? AND student_id = ?");
+$own->execute([$interviewId, $studentId]);
+if (!$own->fetchColumn()) {
+    echo json_encode(['success' => false, 'message' => 'Interview not found']);
+    exit;
+}
+
 // Check if request already exists
 $stmt = $db->prepare("SELECT id FROM reschedule_requests WHERE interview_id = ? AND student_id = ?");
 $stmt->execute([$interviewId, $studentId]);
@@ -73,7 +81,7 @@ if ($existing) {
     // Update existing request
     if ($reasonType === 'medical') {
         $stmt = $db->prepare(
-            "UPDATE reschedule_requests SET reason_type = ?, reason_text = ?, medical_proof = ?, requested_at = NOW() WHERE id = ?"
+            "UPDATE reschedule_requests SET reason_type = ?, reason_text = ?, medical_proof = ?, requested_at = NOW(), status = 'pending' WHERE id = ?"
         );
         $success = $stmt->execute([
             $reasonType,
@@ -84,7 +92,7 @@ if ($existing) {
     } else {
         // For non-medical, remove medical proof
         $stmt = $db->prepare(
-            "UPDATE reschedule_requests SET reason_type = ?, reason_text = ?, medical_proof = NULL, requested_at = NOW() WHERE id = ?"
+            "UPDATE reschedule_requests SET reason_type = ?, reason_text = ?, medical_proof = NULL, requested_at = NOW(), status = 'pending' WHERE id = ?"
         );
         $success = $stmt->execute([
             $reasonType,
