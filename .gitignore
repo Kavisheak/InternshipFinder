@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Build output
+dist/
+dist-ssr/
+
+# Logs & env
+*.log
+.env
+.env.*
+!.env.example
+*.local
+
+# Editor / OS
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
