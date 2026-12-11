@@ -233,6 +233,45 @@ $ins('final_reports', ['internship_id' => $kavInt, 'file_id' => $rep, 'status' =
 $ins('student_surveys', ['internship_id' => $kavInt, 'company_rating' => 5, 'mentor_rating' => 5, 'learning_rating' => 4, 'would_recommend' => 1,
     'comments' => 'Great team.', 'created_at' => $now]);
 
+// ---- Phase 3: messages, a dispute, announcements
+$ago = fn(string $rel) => gmdate('Y-m-d H:i:s', strtotime($rel));
+$msgs = [
+    ['mentor', $nethmi, 'student', 'Hi Sachini, I pushed the leave endpoint to my branch. Could you take a look when you have time?', '-2 days'],
+    ['mentor', $sachiniUser, 'mentor', 'Thanks Nethmi! Looks good overall. Please add validation for overlapping dates before you submit.', '-2 days +1 hour'],
+    ['mentor', $nethmi, 'student', 'Done, I added the overlap check and two tests.', '-1 day'],
+    ['mentor', $sachiniUser, 'mentor', 'Great. Let us go through the evaluation form together on Friday.', '-3 hours'],
+    ['hr', $hr, 'company', 'Hi Nethmi, please remember to upload your university letter in the onboarding tab.', '-5 days'],
+];
+$last = ['mentor' => 0, 'hr' => 0];
+foreach ($msgs as [$thread, $from, $role, $body, $when]) {
+    $last[$thread] = $ins('messages', ['internship_id' => $nethmiInt, 'thread' => $thread, 'sender_id' => $from, 'sender_role' => $role, 'body' => $body, 'created_at' => $ago($when)]);
+}
+foreach ([[$nethmiInt, 'mentor', $nethmi, $last['mentor'] - 1], [$nethmiInt, 'mentor', $sachiniUser, $last['mentor']], [$nethmiInt, 'hr', $nethmi, $last['hr']], [$nethmiInt, 'hr', $hr, $last['hr']]] as [$iid, $th, $uid, $rid]) {
+    $ins('message_reads', ['internship_id' => $iid, 'thread' => $th, 'user_id' => $uid, 'last_read_id' => $rid]);
+}
+// An attendance day recorded as absent that Nethmi disputes (open, waiting for HR).
+$absent = null;
+foreach (array_reverse($days) as $day) {
+    if ($day >= $d('-1 day')) continue;
+    $st = $pdo->prepare("SELECT status FROM attendance WHERE internship_id = ? AND att_date = ?");
+    $st->execute([$nethmiInt, $day]);
+    $row = $st->fetchColumn();
+    if ($row === false || $row === 'absent') { $absent = $day; break; }
+}
+if ($absent) {
+    $case = $ins('cases', ['kind' => 'dispute', 'category' => 'attendance', 'internship_id' => $nethmiInt, 'company_id' => $tech, 'subject_date' => $absent,
+        'raised_by' => $nethmi, 'raised_role' => 'student', 'title' => 'Attendance dispute for ' . date('j M Y', strtotime($absent)),
+        'description' => 'I was at the office this day but the check-in failed because the site was down in the morning. My mentor saw me at stand-up.',
+        'status' => 'open', 'handler' => 'company', 'respond_by' => $d('+5 days'), 'created_at' => $ago('-1 day')]);
+    $ins('case_events', ['case_id' => $case, 'user_id' => $nethmi, 'role' => 'student', 'type' => 'status', 'body' => 'Dispute raised.', 'created_at' => $ago('-1 day')]);
+}
+$ins('announcements', ['scope' => 'platform', 'audience' => 'all', 'title' => 'Welcome to the new InternFinder',
+    'body' => 'Messages, disputes and reports are now available. Use Messages in the side menu to talk to your mentor or HR.', 'level' => 'info',
+    'starts_at' => $ago('-1 day'), 'expires_at' => $ago('+30 days'), 'delivered' => 1, 'recipients' => 0, 'created_by' => $admin, 'created_at' => $ago('-1 day')]);
+$ins('announcements', ['scope' => 'company', 'company_id' => $tech, 'audience' => 'interns', 'title' => 'Office closed on Company Foundation Day',
+    'body' => 'The office is closed on Company Foundation Day. No check-in or daily log is needed that day.', 'level' => 'important',
+    'starts_at' => $ago('-2 hours'), 'expires_at' => null, 'delivered' => 1, 'recipients' => 1, 'created_by' => $hr, 'created_at' => $ago('-2 hours')]);
+
 foreach ([
     'moderate_postings' => '0', 'max_active_applications' => '10', 'offer_acceptance_days' => '7',
 ] as $k => $v) {

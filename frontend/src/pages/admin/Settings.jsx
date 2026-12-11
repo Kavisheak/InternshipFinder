@@ -9,6 +9,7 @@ const GROUPS = [
   ['Internships', ['default_mentor_capacity', 'min_attendance_percent', 'late_after', 'work_hours_per_day']],
   ['Logs & leave', ['min_log_percent', 'log_grace_days', 'log_auto_approve_days', 'leave_days_per_4_weeks', 'mentor_leave_limit_days', 'attendance_correction_days']],
   ['Evaluation & scoring', ['evaluation_criteria', 'weight_mentor_evaluation', 'weight_logs', 'weight_report']],
+  ['Disputes', ['dispute_window_days', 'dispute_response_days']],
   ['Uploads', ['max_cv_mb', 'max_image_mb']],
 ]
 

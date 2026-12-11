@@ -32,6 +32,7 @@ $me = function (): ?array {
             'company_name' => $s['company_name'], 'company_logo' => $s['logo_file_id'] ? (int)$s['logo_file_id'] : null];
     }
     $out['unread_notifications'] = (int)Db::value("SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL", [$u['id']]);
+    $out['unread_messages'] = \App\Messages::unread($u);
     return $out;
 };
 

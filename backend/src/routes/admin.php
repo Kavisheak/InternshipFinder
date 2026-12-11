@@ -31,6 +31,9 @@ $router->get('/admin/dashboard', function () {
         'internships' => $byStatus('internships'),
         'funnel' => $funnel,
         'pending_reviews' => $count("SELECT COUNT(*) FROM postings WHERE status = 'pending_review'"),
+        'cases_to_handle' => $count("SELECT COUNT(*) FROM cases WHERE handler = 'admin' AND status IN ('open','responded','escalated')"),
+        'open_disputes' => $count("SELECT COUNT(*) FROM cases WHERE kind = 'dispute' AND status IN ('open','responded','escalated')"),
+        'certificates_issued' => $count("SELECT COUNT(*) FROM certificates WHERE status IN ('issued','superseded')"),
         'awaiting_mentor_over_7d' => $count("SELECT COUNT(*) FROM internships WHERE status = 'awaiting_mentor' AND created_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 7 DAY)"),
         'recent_activity' => array_map(fn($r) => ['action' => $r['action'], 'entity' => $r['entity'], 'entity_id' => $r['entity_id'], 'by' => $r['name'] ?? $r['role'] ?? 'System', 'at' => iso($r['created_at'])], $recent),
     ];

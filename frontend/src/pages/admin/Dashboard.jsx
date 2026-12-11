@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { Briefcase, Building2, FileCheck2, GraduationCap, Hourglass, Users } from 'lucide-react'
+import { Briefcase, Building2, FileCheck2, Gavel, GraduationCap, Hourglass, Users } from 'lucide-react'
 import { useApi } from '../../lib/api'
 import { fmtRelative } from '../../lib/format'
 import { Alert, Button, Card, Loadable, PageHeader, StatCard } from '../../components/ui'
@@ -18,6 +18,7 @@ export default function AdminDashboard() {
             <div className="space-y-6">
               {(d.companies.pending || 0) > 0 && <Alert tone="amber" icon={Building2} title={`${d.companies.pending} compan${d.companies.pending > 1 ? 'ies' : 'y'} waiting for verification`} action={<Button size="sm" to="/admin/companies">Review</Button>} />}
               {d.pending_reviews > 0 && <Alert tone="blue" icon={FileCheck2} title={`${d.pending_reviews} posting${d.pending_reviews > 1 ? 's' : ''} waiting for approval`} action={<Button size="sm" variant="secondary" to="/admin/postings">Moderate</Button>} />}
+              {d.cases_to_handle > 0 && <Alert tone="red" icon={Gavel} title={`${d.cases_to_handle} dispute${d.cases_to_handle > 1 ? 's' : ''} or report${d.cases_to_handle > 1 ? 's' : ''} need your decision`} action={<Button size="sm" variant="secondary" to="/admin/cases">Open queue</Button>} />}
               {d.awaiting_mentor_over_7d > 0 && <Alert tone="red" icon={Hourglass} title={`${d.awaiting_mentor_over_7d} intern${d.awaiting_mentor_over_7d > 1 ? 's have' : ' has'} waited more than 7 days for a mentor`} action={<Button size="sm" variant="secondary" to="/admin/internships">View</Button>} />}
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <StatCard label="Students" value={d.users.students} icon={Users} to="/admin/users" />

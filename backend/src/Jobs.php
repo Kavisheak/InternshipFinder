@@ -86,6 +86,25 @@ class Jobs
             }
         }
 
+        // Disputes HR has not responded to in time -> escalate to the admin.
+        foreach (Db::all("SELECT c.*, co.owner_user_id FROM cases c JOIN companies co ON co.id = c.company_id
+                          WHERE c.kind = 'dispute' AND c.status = 'open' AND c.handler = 'company' AND c.respond_by < ?", [$today]) as $c) {
+            $days = Settings::int('dispute_response_days');
+            Db::update('cases', ['status' => 'escalated', 'handler' => 'admin', 'escalated_at' => now(),
+                'escalation_reason' => "HR did not respond within $days working days.", 'updated_at' => now()], 'id = ?', [$c['id']]);
+            Db::insert('case_events', ['case_id' => $c['id'], 'role' => 'system', 'type' => 'status',
+                'body' => "Escalated to the admin automatically: HR did not respond within $days working days.", 'created_at' => now()]);
+            Audit::log('dispute_auto_escalated', 'case', $c['id'], null, null, $system);
+            Notify::role('admin', 'case', "Dispute escalated: {$c['title']}", 'HR did not respond in time.', '/admin/cases/' . $c['id']);
+            Notify::user((int)$c['raised_by'], 'case', "Your dispute went to the admin: {$c['title']}", 'HR did not respond in time, so the admin team will decide.', '/student/cases/' . $c['id']);
+            if ($c['owner_user_id']) Notify::user((int)$c['owner_user_id'], 'case', "Dispute escalated: {$c['title']}", "It was not answered within $days working days.", '/company/disputes/' . $c['id']);
+        }
+
+        // Scheduled announcements whose start time arrived -> deliver.
+        foreach (Db::all("SELECT id FROM announcements WHERE delivered = 0 AND withdrawn_at IS NULL AND starts_at <= ?", [now()]) as $a) {
+            Announcements::deliver((int)$a['id']);
+        }
+
         // Active / extended internships whose end date passed -> Pending completion
         foreach (Db::all("SELECT id, company_id FROM internships WHERE status IN ('active','extended') AND end_date < ?", [$today]) as $i) {
             Db::tx(fn() => Workflow::internship((int)$i['id'], 'pending_completion', 'End date reached', null));

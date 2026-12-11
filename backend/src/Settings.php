@@ -33,6 +33,9 @@ class Settings
         'weight_mentor_evaluation' => ['70', 'int', 'Final score weight: mentor evaluations (%)'],
         'weight_logs' => ['15', 'int', 'Final score weight: daily-log submission rate (%)'],
         'weight_report' => ['15', 'int', 'Final score weight: final report rating (%)'],
+        // ---- disputes and announcements (Phase 3)
+        'dispute_window_days' => ['7', 'int', 'Days an intern has to dispute an evaluation or termination'],
+        'dispute_response_days' => ['5', 'int', 'Working days HR has to respond before a dispute escalates to the admin'],
     ];
 
     private static ?array $cache = null;

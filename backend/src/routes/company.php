@@ -127,6 +127,8 @@ $router->get('/company/dashboard', function () use ($interviewRow) {
             Db::all("SELECT id FROM internships WHERE company_id = ? AND status IN ('active','extended')", [$cid])), fn($r) => $r === 'red')),
         'pending_completion' => (int)Db::value("SELECT COUNT(*) FROM internships WHERE company_id = ? AND status = 'pending_completion'", [$cid]),
         'certificates_to_issue' => (int)Db::value("SELECT COUNT(*) FROM internships WHERE company_id = ? AND status = 'completed'", [$cid]),
+        'open_disputes' => (int)Db::value("SELECT COUNT(*) FROM cases WHERE company_id = ? AND kind = 'dispute' AND status IN ('open','responded') AND handler = 'company'", [$cid]),
+        'disputes_due' => (int)Db::value("SELECT COUNT(*) FROM cases WHERE company_id = ? AND kind = 'dispute' AND status = 'open' AND handler = 'company' AND respond_by <= ?", [$cid, \App\today()]),
         'approvals' => (int)Db::value("SELECT (SELECT COUNT(*) FROM leave_requests l JOIN internships i ON i.id = l.internship_id WHERE i.company_id = ? AND l.status = 'escalated')
             + (SELECT COUNT(*) FROM internship_requests r JOIN internships i ON i.id = r.internship_id WHERE i.company_id = ? AND r.status = 'pending' AND r.type <> 'attendance_correction')
             + (SELECT COUNT(*) FROM evaluations e JOIN internships i ON i.id = e.internship_id WHERE i.company_id = ? AND e.status = 'submitted' AND e.type LIKE 'mentor%')", [$cid, $cid, $cid]),

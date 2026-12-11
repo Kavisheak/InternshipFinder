@@ -3,11 +3,13 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import {
   Bell, Bookmark, Briefcase, Building2, CalendarClock, ClipboardList, FileCheck2, FileText, GraduationCap, LayoutDashboard,
   LogOut, Menu, ScrollText, Search, Settings, ShieldCheck, UserCircle, UserCog, Users, UsersRound, X, Handshake, Megaphone, Award, Inbox, CalendarDays, ListChecks, Plane,
+  MessagesSquare, Gavel, BarChart3, Flag, Radio,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { api, fileUrl } from '../lib/api'
 import { fmtRelative } from '../lib/format'
 import { Alert, Avatar, Button, CompanyLogo, cx } from '../components/ui'
+import AnnouncementBanner from '../components/comm/AnnouncementBanner'
 
 function navFor(user) {
   if (user.role === 'student') {
@@ -28,12 +30,15 @@ function navFor(user) {
           { to: '/student/interviews', label: 'Interviews', icon: CalendarClock },
           { to: '/student/offers', label: 'Offers', icon: Handshake },
           ...(stage && stage !== 'cancelled' ? [{ to: '/student/internship', label: 'My internship', icon: GraduationCap, highlight: true }] : []),
+          ...(stage && !['cancelled', 'awaiting_mentor'].includes(stage) ? [{ to: '/student/messages', label: 'Messages', icon: MessagesSquare, badge: user.unread_messages }] : []),
         ],
       },
       {
         section: 'Account',
         items: [
           { to: '/student/profile', label: 'Profile & resume', icon: UserCircle },
+          { to: '/student/announcements', label: 'Announcements', icon: Radio },
+          { to: '/student/cases', label: 'Disputes & reports', icon: Flag },
           { to: '/student/notifications', label: 'Notifications', icon: Bell, badge: user.unread_notifications },
           { to: '/student/settings', label: 'Settings', icon: Settings },
         ],
@@ -58,14 +63,24 @@ function navFor(user) {
           { to: '/company/mentors', label: 'Mentor allocation', icon: UserCog },
           { to: '/company/interns', label: 'Interns', icon: GraduationCap },
           { to: '/company/approvals', label: 'Approvals', icon: Inbox },
+          { to: '/company/messages', label: 'Messages', icon: MessagesSquare, badge: user.unread_messages },
+          { to: '/company/disputes', label: 'Disputes', icon: Gavel },
           { to: '/company/certificates', label: 'Certificates', icon: Award },
           { to: '/company/staff', label: 'Staff & departments', icon: UsersRound },
+        ],
+      },
+      {
+        section: 'Insights',
+        items: [
+          { to: '/company/reports', label: 'Reports', icon: BarChart3 },
+          { to: '/company/announcements', label: 'Announcements', icon: Radio },
         ],
       },
       {
         section: 'Account',
         items: [
           { to: '/company/profile', label: 'Company profile', icon: Building2 },
+          { to: '/company/cases', label: 'Report a problem', icon: Flag },
           { to: '/company/notifications', label: 'Notifications', icon: Bell, badge: user.unread_notifications },
           { to: '/company/settings', label: 'Settings', icon: Settings },
         ],
@@ -82,12 +97,16 @@ function navFor(user) {
           { to: '/mentor/planner', label: 'Task planner', icon: CalendarDays },
           { to: '/mentor/reviews', label: 'Reviews', icon: ListChecks },
           { to: '/mentor/leave', label: 'Leave requests', icon: Plane },
+          { to: '/mentor/messages', label: 'Messages', icon: MessagesSquare, badge: user.unread_messages },
+          { to: '/mentor/reports', label: 'Intern progress', icon: BarChart3 },
+          { to: '/mentor/announcements', label: 'Announcements', icon: Radio },
         ],
       },
       {
         section: 'Account',
         items: [
           { to: '/mentor/profile', label: 'Profile & availability', icon: UserCircle },
+          { to: '/mentor/cases', label: 'Disputes & reports', icon: Flag },
           { to: '/mentor/notifications', label: 'Notifications', icon: Bell, badge: user.unread_notifications },
           { to: '/mentor/settings', label: 'Settings', icon: Settings },
         ],
@@ -104,6 +123,9 @@ function navFor(user) {
         { to: '/admin/postings', label: 'Posting moderation', icon: FileCheck2 },
         { to: '/admin/internships', label: 'Internships', icon: Briefcase },
         { to: '/admin/certificates', label: 'Certificates', icon: Award },
+        { to: '/admin/cases', label: 'Disputes & reports', icon: Gavel },
+        { to: '/admin/reports', label: 'Reports', icon: BarChart3 },
+        { to: '/admin/announcements', label: 'Announcements', icon: Radio },
       ],
     },
     {
@@ -275,7 +297,7 @@ export default function AppShell() {
   return (
     <div className="min-h-screen bg-slate-50">
       {/* desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-slate-200 bg-white lg:block">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r border-slate-200 bg-white lg:block print:!hidden">
         <Sidebar user={user} />
       </aside>
 
@@ -290,8 +312,8 @@ export default function AppShell() {
         </div>
       )}
 
-      <div className="lg:pl-64">
-        <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-slate-200 bg-white/85 px-4 backdrop-blur sm:px-6">
+      <div className="lg:pl-64 print:!pl-0">
+        <header className="sticky top-0 z-20 flex h-16 print:hidden items-center gap-3 border-b border-slate-200 bg-white/85 px-4 backdrop-blur sm:px-6">
           <button type="button" aria-label="Open menu" onClick={() => setMobileOpen(true)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden"><Menu className="h-5 w-5" /></button>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm text-slate-500">
@@ -315,6 +337,7 @@ export default function AppShell() {
                 : company.status_reason || 'Contact the administrator for details.'}
             </Alert>
           )}
+          <AnnouncementBanner />
           <Outlet />
         </main>
       </div>

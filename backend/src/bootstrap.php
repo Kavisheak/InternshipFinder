@@ -59,6 +59,8 @@ set_exception_handler(function (Throwable $e) {
     App\Http::json(['success' => false, 'message' => $msg], 500);
 });
 
+// Web requests only: the CLI (migrate.php --jobs) has no headers or session.
+if (PHP_SAPI !== 'cli') {
 // ---- CORS -------------------------------------------------------------
 $allowed = array_filter(array_map('trim', explode(',', (string)env(
     'CORS_ORIGINS',
@@ -91,3 +93,4 @@ session_set_cookie_params([
 ini_set('session.use_strict_mode', '1');
 ini_set('session.gc_maxlifetime', '7200');
 session_start();
+}

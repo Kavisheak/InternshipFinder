@@ -23,4 +23,8 @@ require __DIR__ . '/src/routes/admin.php';
 require __DIR__ . '/src/routes/internship.php';
 require __DIR__ . '/src/routes/mentor.php';
 require __DIR__ . '/src/routes/certificates.php';
+require __DIR__ . '/src/routes/messages.php';
+require __DIR__ . '/src/routes/cases.php';
+require __DIR__ . '/src/routes/announcements.php';
+require __DIR__ . '/src/routes/reports.php';
 $router->dispatch();

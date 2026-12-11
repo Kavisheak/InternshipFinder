@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Bookmark, BookmarkCheck, Building2, CalendarDays, CheckCircle2, Clock, Globe, GraduationCap, Lock, MapPin, Users, Wallet } from 'lucide-react'
+import { ArrowLeft, Bookmark, BookmarkCheck, Building2, CalendarDays, CheckCircle2, Clock, Flag, Globe, GraduationCap, Lock, MapPin, Users, Wallet } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { api, useApi } from '../../lib/api'
 import { daysUntil, fmtDate, money, MODE_LABEL } from '../../lib/format'
 import { Alert, Button, Card, CompanyLogo, DefinitionList, Loadable, Modal, StatusBadge, Textarea, cx } from '../../components/ui'
 import { DeadlineBadge, SkillChips } from '../../components/PostingCard'
+import { ReportProblemModal } from '../../components/comm/cases'
+import { POSTING_REPORT_CATEGORIES } from '../../components/comm/caseMeta'
 
 function ApplyModal({ open, onClose, posting, hasProfileCv, onDone }) {
   const [cover, setCover] = useState('')
@@ -69,6 +71,7 @@ export default function PostingDetail() {
   const navigate = useNavigate()
   const state = useApi(`/student/postings/${id}`)
   const [applying, setApplying] = useState(false)
+  const [reporting, setReporting] = useState(false)
 
   const toggleSave = async () => {
     try {
@@ -171,7 +174,9 @@ export default function PostingDetail() {
                   </button>
                 </Card>
                 <p className="px-1 text-xs text-slate-500">Only companies verified by InternFinder can publish internships. <Link to="/student/browse" className="link">See more internships</Link></p>
+                <button type="button" onClick={() => setReporting(true)} className="inline-flex items-center gap-1.5 px-1 text-xs text-slate-500 hover:text-rose-600"><Flag className="h-3.5 w-3.5" />Report this posting</button>
               </div>
+              <ReportProblemModal open={reporting} onClose={() => setReporting(false)} postingId={p.id} categories={POSTING_REPORT_CATEGORIES} title="Report this posting" />
               {applying && <ApplyModal open onClose={() => setApplying(false)} posting={p} hasProfileCv={d.has_profile_cv} onDone={() => { setApplying(false); state.reload() }} />}
             </div>
           )

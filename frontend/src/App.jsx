@@ -18,6 +18,14 @@ const Notifications = L(() => import('./pages/shared/Notifications'))
 const AccountSettings = L(() => import('./pages/shared/AccountSettings'))
 const InternWorkspace = L(() => import('./pages/shared/InternWorkspace'))
 const CertificateRegistry = L(() => import('./pages/shared/CertificateRegistry'))
+const Messages = L(() => import('./pages/shared/Messages'))
+const Announcements = L(() => import('./pages/shared/Announcements'))
+const CaseDetail = L(() => import('./pages/shared/CaseDetail'))
+const CaseQueue = L(() => import('./pages/shared/CaseQueue'))
+const MyCases = L(() => import('./pages/shared/CaseQueue').then((m) => ({ default: m.MyCases })))
+const AdminReports = L(() => import('./pages/shared/Reports').then((m) => ({ default: m.AdminReports })))
+const CompanyReports = L(() => import('./pages/shared/Reports').then((m) => ({ default: m.CompanyReports })))
+const MentorReports = L(() => import('./pages/shared/Reports').then((m) => ({ default: m.MentorReports })))
 // mentor
 const MentorDashboard = L(() => import('./pages/mentor/Dashboard'))
 const MentorInterns = L(() => import('./pages/mentor/Pages').then((m) => ({ default: m.MentorInterns })))
@@ -97,6 +105,10 @@ export default function App() {
           <Route path="profile" element={<StudentProfile />} />
           <Route path="notifications" element={<Notifications />} />
           <Route path="settings" element={<AccountSettings />} />
+          <Route path="messages" element={<Messages />} />
+          <Route path="announcements" element={<Announcements />} />
+          <Route path="cases" element={<MyCases />} />
+          <Route path="cases/:id" element={<CaseDetail back={{ to: '/student/cases', label: 'Disputes & reports' }} />} />
         </Route>
 
         <Route path="/company" element={<RequireRole role="company" />}>
@@ -115,6 +127,13 @@ export default function App() {
           <Route path="interns/:id" element={<InternWorkspace back={{ to: '/company/interns', label: 'All interns' }} />} />
           <Route path="approvals" element={<Approvals />} />
           <Route path="certificates" element={<CertificateRegistry role="company" />} />
+          <Route path="disputes" element={<CaseQueue role="company" />} />
+          <Route path="disputes/:id" element={<CaseDetail back={{ to: '/company/disputes', label: 'All disputes' }} />} />
+          <Route path="reports" element={<CompanyReports />} />
+          <Route path="messages" element={<Messages />} />
+          <Route path="announcements" element={<Announcements />} />
+          <Route path="cases" element={<MyCases />} />
+          <Route path="cases/:id" element={<CaseDetail back={{ to: '/company/cases', label: 'Disputes & reports' }} />} />
           <Route path="notifications" element={<Notifications />} />
           <Route path="settings" element={<AccountSettings />} />
         </Route>
@@ -127,6 +146,10 @@ export default function App() {
           <Route path="internships" element={<AdminInternships />} />
           <Route path="internships/:id" element={<InternWorkspace back={{ to: '/admin/internships', label: 'All internships' }} />} />
           <Route path="certificates" element={<CertificateRegistry role="admin" />} />
+          <Route path="cases" element={<CaseQueue role="admin" />} />
+          <Route path="cases/:id" element={<CaseDetail back={{ to: '/admin/cases', label: 'Disputes & reports' }} />} />
+          <Route path="reports" element={<AdminReports />} />
+          <Route path="announcements" element={<Announcements />} />
           <Route path="audit" element={<Audit />} />
           <Route path="settings" element={<SystemSettings />} />
           <Route path="notifications" element={<Notifications />} />
@@ -141,6 +164,11 @@ export default function App() {
           <Route path="reviews" element={<MentorReviews />} />
           <Route path="leave" element={<MentorLeave />} />
           <Route path="profile" element={<MentorProfile />} />
+          <Route path="reports" element={<MentorReports />} />
+          <Route path="messages" element={<Messages />} />
+          <Route path="announcements" element={<Announcements />} />
+          <Route path="cases" element={<MyCases />} />
+          <Route path="cases/:id" element={<CaseDetail back={{ to: '/mentor/cases', label: 'Disputes & reports' }} />} />
           <Route path="notifications" element={<Notifications />} />
           <Route path="settings" element={<AccountSettings />} />
         </Route>

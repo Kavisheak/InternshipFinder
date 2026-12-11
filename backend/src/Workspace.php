@@ -296,6 +296,7 @@ class Workspace
         $report = Db::one("SELECT status FROM final_reports WHERE internship_id = ?", [$id]);
         $survey = Db::value("SELECT 1 FROM student_surveys WHERE internship_id = ?", [$id]);
         $open = (int)Db::value("SELECT COUNT(*) FROM internship_requests WHERE internship_id = ? AND status = 'pending' AND type IN ('extension','resignation','attendance_correction')", [$id]);
+        $disputes = (int)Db::value("SELECT COUNT(*) FROM cases WHERE internship_id = ? AND kind = 'dispute' AND status IN ('open','responded','escalated')", [$id]);
         $minAtt = Settings::int('min_attendance_percent');
         $minLog = Settings::int('min_log_percent');
         $items = [
@@ -309,6 +310,7 @@ class Workspace
                 'detail' => $report ? Workflow::label($report['status']) : 'Not uploaded'],
             ['key' => 'survey', 'label' => 'Student feedback survey submitted', 'met' => (bool)$survey, 'detail' => $survey ? 'Submitted' : 'Not submitted'],
             ['key' => 'requests', 'label' => 'No open requests', 'met' => $open === 0, 'detail' => $open ? "$open open" : 'None'],
+            ['key' => 'disputes', 'label' => 'No open disputes', 'met' => $disputes === 0, 'detail' => $disputes ? "$disputes open" : 'None'],
         ];
         return ['items' => $items, 'all_met' => !in_array(false, array_column($items, 'met'), true)];
     }

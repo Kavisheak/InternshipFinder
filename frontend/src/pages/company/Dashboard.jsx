@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { AlertTriangle, Award, CalendarClock, ClipboardList, GraduationCap, Handshake, Inbox, Megaphone, Plus, UserCog } from 'lucide-react'
+import { AlertTriangle, Award, CalendarClock, ClipboardList, Gavel, GraduationCap, Handshake, Inbox, Megaphone, Plus, UserCog } from 'lucide-react'
 import { useApi } from '../../lib/api'
 import { fmtDateTime, fmtRelative, MODE_LABEL } from '../../lib/format'
 import { Alert, Button, Card, EmptyState, Loadable, PageHeader, StatCard, StatusBadge } from '../../components/ui'
@@ -20,6 +20,11 @@ export default function CompanyDashboard() {
               {d.awaiting_mentor > 0 && (
                 <Alert tone="amber" icon={UserCog} title={`${d.awaiting_mentor} intern${d.awaiting_mentor > 1 ? 's are' : ' is'} waiting for a mentor`} action={<Button size="sm" to="/company/mentors">Assign mentors</Button>}>
                   Students accepted your offer. Assign a mentor so onboarding can start.
+                </Alert>
+              )}
+              {d.open_disputes > 0 && (
+                <Alert tone={d.disputes_due > 0 ? 'red' : 'amber'} icon={Gavel} title={`${d.open_disputes} open dispute${d.open_disputes > 1 ? 's' : ''}${d.disputes_due ? ` · ${d.disputes_due} due today or overdue` : ''}`} action={<Button size="sm" to="/company/disputes">Respond</Button>}>
+                  Unanswered disputes go to the InternFinder admin automatically when the deadline passes.
                 </Alert>
               )}
               {d.approvals > 0 && (

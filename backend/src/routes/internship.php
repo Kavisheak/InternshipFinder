@@ -109,6 +109,11 @@ $router->get('/internships/{id}', function ($p) use ($load) {
         ],
         'metrics' => $m,
         'onboarding_open' => $onbOpen,
+        'open_disputes' => (int)Db::value("SELECT COUNT(*) FROM cases WHERE internship_id = ? AND kind = 'dispute' AND status IN ('open','responded','escalated')", [$i['id']]),
+        'unread_messages' => in_array($i['viewer'], ['student', 'mentor', 'company'], true) ? (int)Db::value(
+            "SELECT COUNT(*) FROM messages m WHERE m.internship_id = ? AND m.thread IN (" . ($i['viewer'] === 'student' ? "'mentor','hr'" : ($i['viewer'] === 'mentor' ? "'mentor'" : "'hr'")) . ")
+             AND m.sender_id <> ? AND m.id > COALESCE((SELECT r.last_read_id FROM message_reads r WHERE r.internship_id = m.internship_id AND r.thread = m.thread AND r.user_id = ?), 0)",
+            [$i['id'], Auth::id(), Auth::id()]) : 0,
         'show_onboarding' => !in_array($i['status'], ['awaiting_mentor'], true) && $today <= (new DateTime($i['start_date']))->modify('+14 day')->format('Y-m-d'),
         'checklist' => $showCompletion ? W::checklist($i, $m) : null,
         'score' => in_array($i['viewer'], ['company', 'admin', 'mentor'], true) || in_array($i['status'], ['completed', 'certified'], true) ? W::finalScore($i, $m) : null,

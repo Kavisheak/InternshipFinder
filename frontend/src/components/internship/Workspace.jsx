@@ -9,6 +9,7 @@ import { AttendanceTab, LeaveTab, OnboardingTab, OverviewTab } from './DailyTabs
 import { LogsTab, TasksTab } from './WorkTabs'
 import { EvaluationsTab, FeedbackTab } from './ReviewTabs'
 import { CertificateTab, CompletionTab, ReportTab, RequestsTab } from './ClosingTabs'
+import { DisputesTab, MessagesTab } from './CommTabs'
 
 const RUNNING = ['onboarding', 'active', 'on_hold', 'extended', 'pending_completion', 'completed', 'certified', 'incomplete', 'resigned', 'terminated']
 const STARTED = ['active', 'on_hold', 'extended', 'pending_completion', 'completed', 'certified', 'incomplete', 'resigned', 'terminated']
@@ -27,13 +28,16 @@ function tabsFor(i) {
   if (STARTED.includes(i.status)) t.push({ key: 'evaluations', label: 'Evaluations' })
   if (STARTED.includes(i.status)) t.push({ key: 'report', label: 'Final report' })
   if (RUNNING.includes(i.status) && v !== 'admin') t.push({ key: 'requests', label: 'Requests' })
+  if (RUNNING.includes(i.status)) t.push({ key: 'messages', label: 'Messages', count: i.unread_messages || undefined })
+  if (RUNNING.includes(i.status)) t.push({ key: 'disputes', label: 'Disputes', count: i.open_disputes || undefined })
   if (v !== 'mentor' && (v !== 'student' || ['pending_completion', ...ENDED].includes(i.status)) && RUNNING.includes(i.status)) t.push({ key: 'completion', label: 'Completion' })
   if (ENDED.includes(i.status) || i.certificate) t.push({ key: 'certificate', label: v === 'student' ? 'Certificate' : 'Certificate' })
   return t
 }
 
 const TAB = { overview: OverviewTab, onboarding: OnboardingTab, attendance: AttendanceTab, leave: LeaveTab, tasks: TasksTab, logs: LogsTab, feedback: FeedbackTab,
-  evaluations: EvaluationsTab, report: ReportTab, requests: RequestsTab, completion: CompletionTab, certificate: CertificateTab }
+  evaluations: EvaluationsTab, report: ReportTab, requests: RequestsTab, completion: CompletionTab, certificate: CertificateTab,
+  messages: MessagesTab, disputes: DisputesTab }
 
 /** The full internship workspace. `back` is an optional { to, label } link for staff views. */
 export default function Workspace({ id, back }) {
