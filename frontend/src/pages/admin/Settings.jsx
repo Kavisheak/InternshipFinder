@@ -4,12 +4,12 @@ import { api, useApi } from '../../lib/api'
 import { Alert, Button, Card, Checkbox, Input, Loadable, PageHeader, Textarea, useAction } from '../../components/ui'
 
 const GROUPS = [
-  ['Registration & access', ['student_registration_open', 'company_registration_open', 'require_email_verification', 'max_failed_logins', 'lockout_minutes']],
+  ['Registration & access', ['student_registration_open', 'company_registration_open', 'require_email_verification', 'student_email_domains', 'max_failed_logins', 'lockout_minutes']],
   ['Hiring rules', ['moderate_postings', 'max_active_applications', 'min_profile_completeness', 'offer_acceptance_days']],
-  ['Internships', ['default_mentor_capacity', 'min_attendance_percent', 'late_after', 'work_hours_per_day']],
-  ['Logs & leave', ['min_log_percent', 'log_grace_days', 'log_auto_approve_days', 'leave_days_per_4_weeks', 'mentor_leave_limit_days', 'attendance_correction_days']],
+  ['Internships', ['default_mentor_capacity', 'allocation_escalate_days', 'stale_application_days', 'min_attendance_percent', 'late_after', 'work_hours_per_day', 'timezone']],
+  ['Logs & leave', ['min_log_percent', 'log_grace_days', 'log_reminder_time', 'review_reminder_hours', 'log_auto_approve_days', 'leave_days_per_4_weeks', 'mentor_leave_limit_days', 'attendance_correction_days']],
   ['Evaluation & scoring', ['evaluation_criteria', 'weight_mentor_evaluation', 'weight_logs', 'weight_report']],
-  ['Disputes', ['dispute_window_days', 'dispute_response_days']],
+  ['Disputes', ['dispute_window_days', 'dispute_response_days', 'termination_review_days']],
   ['Uploads', ['max_cv_mb', 'max_image_mb']],
 ]
 

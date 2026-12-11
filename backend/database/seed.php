@@ -145,7 +145,7 @@ $mkIntern = function (string $email, string $first, string $last, int $postingId
         'location' => 'Colombo', 'acceptance_deadline' => $now, 'status' => 'accepted', 'responded_at' => $now, 'created_by' => $hr, 'created_at' => $now]);
     $iid = $ins('internships', ['offer_id' => $offer, 'application_id' => $app, 'student_id' => $u, 'company_id' => $tech, 'posting_id' => $postingId,
         'mentor_staff_id' => $mentor, 'start_date' => $start, 'end_date' => $end, 'status' => $status, 'created_at' => $now,
-        'mid_eval_notified' => 1, 'final_eval_notified' => $status === 'pending_completion' ? 1 : 0]);
+        'mid_eval_notified' => 1, 'final_eval_notified' => $status === 'pending_completion' ? 1 : 0, 'start_confirmed_at' => $now]);
     $ins('mentor_assignments', ['internship_id' => $iid, 'staff_id' => $mentor, 'assigned_by' => $hr, 'created_at' => $now]);
     foreach ([['awaiting_mentor', 'Offer accepted'], ['active', 'Mentor assigned']] as [$st, $why]) {
         $ins('internship_status_history', ['internship_id' => $iid, 'from_status' => null, 'to_status' => $st, 'reason' => $why, 'changed_by' => $hr, 'created_at' => $now]);

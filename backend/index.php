@@ -15,16 +15,5 @@ if (PHP_SAPI === 'cli-server' && strpos($_SERVER['REQUEST_URI'] ?? '', '/api/') 
 
 require __DIR__ . '/src/bootstrap.php';
 
-$router = new App\Router();
-require __DIR__ . '/src/routes/auth.php';
-require __DIR__ . '/src/routes/student.php';
-require __DIR__ . '/src/routes/company.php';
-require __DIR__ . '/src/routes/admin.php';
-require __DIR__ . '/src/routes/internship.php';
-require __DIR__ . '/src/routes/mentor.php';
-require __DIR__ . '/src/routes/certificates.php';
-require __DIR__ . '/src/routes/messages.php';
-require __DIR__ . '/src/routes/cases.php';
-require __DIR__ . '/src/routes/announcements.php';
-require __DIR__ . '/src/routes/reports.php';
+$router = require __DIR__ . '/src/routes.php';
 $router->dispatch();

@@ -22,6 +22,11 @@ export default function CompanyDashboard() {
                   Students accepted your offer. Assign a mentor so onboarding can start.
                 </Alert>
               )}
+              {d.reviews_overdue > 0 && (
+                <Alert tone="amber" icon={ClipboardList} title={`${d.reviews_overdue} log${d.reviews_overdue > 1 ? 's and tasks' : ' or task'} waiting more than 48 hours for a mentor`} action={<Button size="sm" variant="secondary" to="/company/interns">View interns</Button>}>
+                  Mentors have been reminded. Follow up if reviews keep slipping.
+                </Alert>
+              )}
               {d.open_disputes > 0 && (
                 <Alert tone={d.disputes_due > 0 ? 'red' : 'amber'} icon={Gavel} title={`${d.open_disputes} open dispute${d.open_disputes > 1 ? 's' : ''}${d.disputes_due ? ` · ${d.disputes_due} due today or overdue` : ''}`} action={<Button size="sm" to="/company/disputes">Respond</Button>}>
                   Unanswered disputes go to the InternFinder admin automatically when the deadline passes.

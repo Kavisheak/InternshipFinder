@@ -26,7 +26,7 @@ $child = function (string $table, int $id, string $what): array {
 $taskOut = function (array $t): array {
     $open = in_array($t['status'], W::OPEN_TASK, true);
     return [
-        'id' => (int)$t['id'], 'internship_id' => (int)$t['internship_id'], 'title' => $t['title'], 'description' => $t['description'],
+        'id' => (int)$t['id'], 'version' => iso($t['updated_at'] ?? $t['created_at']), 'internship_id' => (int)$t['internship_id'], 'title' => $t['title'], 'description' => $t['description'],
         'category' => $t['category'], 'priority' => $t['priority'], 'scheduled_date' => $t['scheduled_date'], 'due_date' => $t['due_date'],
         'est_hours' => $t['est_hours'] !== null ? (float)$t['est_hours'] : null, 'acceptance_criteria' => $t['acceptance_criteria'],
         'links' => json_list($t['links']), 'mandatory' => (bool)$t['mandatory'], 'submission_type' => $t['submission_type'],
@@ -109,6 +109,8 @@ $router->get('/internships/{id}', function ($p) use ($load) {
         ],
         'metrics' => $m,
         'onboarding_open' => $onbOpen,
+        'start_confirmed_at' => iso($i['start_confirmed_at']), 'start_change_pending' => (bool)(int)$i['start_change_pending'],
+        'manual' => (bool)(int)$i['manual'], 'interrupted' => (bool)(int)$i['interrupted'], 'carried_days' => (float)$i['carried_days'],
         'open_disputes' => (int)Db::value("SELECT COUNT(*) FROM cases WHERE internship_id = ? AND kind = 'dispute' AND status IN ('open','responded','escalated')", [$i['id']]),
         'unread_messages' => in_array($i['viewer'], ['student', 'mentor', 'company'], true) ? (int)Db::value(
             "SELECT COUNT(*) FROM messages m WHERE m.internship_id = ? AND m.thread IN (" . ($i['viewer'] === 'student' ? "'mentor','hr'" : ($i['viewer'] === 'mentor' ? "'mentor'" : "'hr'")) . ")
@@ -156,6 +158,30 @@ $router->post('/internships/{id}/onboarding/{item}', function ($p) use ($load) {
     Db::update('onboarding_items', ['done_at' => $done ? now() : null, 'done_by' => $done ? Auth::id() : null], 'id = ?', [$o['id']]);
     Audit::log('onboarding_item', 'internship', $i['id'], null, ['item' => $o['title'], 'done' => $done]);
     return ['message' => $done ? 'Marked as done.' : 'Marked as not done.'];
+});
+
+/** Spec F: the intern confirms they have started (HR and the mentor are told if they have not by day 1). */
+$router->post('/internships/{id}/confirm-start', function ($p) use ($load) {
+    $i = $load($p);
+    W::only($i, ['student'], 'confirm the start');
+    W::requireStatus($i, ['active', 'extended', 'onboarding'], 'There is nothing to confirm at this stage.');
+    if ($i['start_date'] > today()) fail("Your internship starts on {$i['start_date']}. Confirm on or after that day.", 409);
+    if ($i['start_confirmed_at']) return ['message' => 'Already confirmed.'];
+    Db::update('internships', ['start_confirmed_at' => now()], 'id = ?', [$i['id']]);
+    Audit::log('start_confirmed', 'internship', $i['id']);
+    W::notifyMentor($i, 'internship', "{$i['student_name']} confirmed their start", '', W::mentorLink($i));
+    return ['message' => 'Thanks! Your start is confirmed.'];
+});
+
+/** Spec F: the intern acknowledges a changed start date. */
+$router->post('/internships/{id}/start-date/ack', function ($p) use ($load) {
+    $i = $load($p);
+    W::only($i, ['student'], 'acknowledge the new dates');
+    if (!(int)$i['start_change_pending']) return ['message' => 'Nothing to acknowledge.'];
+    Db::update('internships', ['start_change_pending' => 0], 'id = ?', [$i['id']]);
+    Audit::log('start_change_acknowledged', 'internship', $i['id']);
+    Notify::company((int)$i['company_id'], 'internship', "{$i['student_name']} acknowledged the new start date", "Starts {$i['start_date']}.", W::companyLink($i));
+    return ['message' => 'New dates acknowledged.'];
 });
 
 // ====================================================================== attendance
@@ -438,6 +464,7 @@ $router->put('/tasks/{id}', function ($p) use ($child) {
     W::only($i, ['mentor'], 'edit tasks');
     if (!in_array($t['status'], W::OPEN_TASK, true)) fail('Only open tasks can be edited.', 409);
     W::requireStatus($i, W::PLANNING, 'Tasks cannot be changed at this stage of the internship.');
+    Http::checkVersion($t['updated_at'] ?? $t['created_at']);
     $in = Http::input();
     $in['_task_id'] = $t['id'];
     $in['_old_due'] = $t['due_date'];
@@ -674,7 +701,7 @@ $router->post('/internships/{id}/feedback', function ($p) use ($load) {
 
 $evalOut = function (array $e): array {
     return [
-        'id' => (int)$e['id'], 'type' => $e['type'], 'scores' => json_list($e['scores']), 'overall_comment' => $e['overall_comment'],
+        'id' => (int)$e['id'], 'version' => iso($e['updated_at'] ?? $e['created_at'] ?? null), 'type' => $e['type'], 'scores' => json_list($e['scores']), 'overall_comment' => $e['overall_comment'],
         'recommendation' => $e['recommendation'], 'metrics' => json_list($e['metrics']), 'average' => $e['average'] !== null ? (float)$e['average'] : null,
         'status' => $e['status'], 'hr_comment' => $e['hr_comment'], 'author' => $e['author'] ?? null,
         'submitted_at' => iso($e['submitted_at']), 'approved_at' => iso($e['approved_at']), 'updated_at' => iso($e['updated_at'] ?? $e['created_at']),
@@ -714,6 +741,7 @@ $router->put('/internships/{id}/evaluations/{type}', function ($p) use ($load) {
     if (!$win['open']) fail(($isMentor ? 'This evaluation' : 'This self-assessment') . " opens on {$win['opens']}.", 409);
     $e = Db::one("SELECT * FROM evaluations WHERE internship_id = ? AND type = ?", [$i['id'], $type]);
     if ($e && !in_array($e['status'], ['draft', 'returned'], true)) fail('This evaluation has been submitted and is locked.', 409);
+    if ($e) Http::checkVersion($e['updated_at'] ?? $e['created_at']);
 
     $in = Http::input();
     $submit = !empty($in['submit']);
@@ -877,7 +905,8 @@ $router->post('/internships/{id}/survey', function ($p) use ($load) {
 // ====================================================================== requests & recommendations
 
 $reqLabel = ['extension' => 'Extension request', 'resignation' => 'Resignation', 'attendance_correction' => 'Attendance correction', 'document' => 'Document request',
-    'recommend_completion' => 'Mentor recommends completion', 'recommend_extension' => 'Mentor recommends extension', 'recommend_termination' => 'Mentor recommends termination'];
+    'recommend_completion' => 'Mentor recommends completion', 'recommend_extension' => 'Mentor recommends extension', 'recommend_termination' => 'Mentor recommends termination',
+    'cancellation' => 'Cancellation before start'];
 
 $router->get('/internships/{id}/requests', function ($p) use ($load, $reqLabel) {
     $i = $load($p);
@@ -890,7 +919,8 @@ $router->get('/internships/{id}/requests', function ($p) use ($load, $reqLabel) 
         'reason' => $r['reason'], 'status' => $r['status'], 'decided_by' => $r['decider'], 'decision_reason' => $r['decision_reason'],
         'decided_at' => iso($r['decided_at']), 'created_at' => iso($r['created_at']),
         'can_cancel' => $r['status'] === 'pending' && (int)$r['requested_by'] === $uid,
-        'can_decide' => $r['status'] === 'pending' && ($r['type'] === 'attendance_correction' ? in_array($i['viewer'], ['mentor', 'company', 'admin'], true) : in_array($i['viewer'], ['company', 'admin'], true)),
+        'can_decide' => $r['status'] === 'pending' && ($r['type'] === 'attendance_correction' ? in_array($i['viewer'], ['mentor', 'company', 'admin'], true)
+            : ($r['type'] === 'cancellation' ? $i['viewer'] === 'admin' : in_array($i['viewer'], ['company', 'admin'], true))),
     ], $rows)];
 });
 
@@ -899,10 +929,14 @@ $router->post('/internships/{id}/requests', function ($p) use ($load, $reqLabel)
     W::only($i, ['student', 'mentor'], 'make requests');
     $in = Http::input();
     $type = (string)($in['type'] ?? '');
-    $allowed = $i['viewer'] === 'student' ? ['extension', 'resignation', 'attendance_correction', 'document'] : ['recommend_completion', 'recommend_extension', 'recommend_termination'];
+    $allowed = $i['viewer'] === 'student' ? ['extension', 'resignation', 'attendance_correction', 'document', 'cancellation'] : ['recommend_completion', 'recommend_extension', 'recommend_termination'];
     if (!in_array($type, $allowed, true)) fail('Choose a valid request type.');
-    W::requireStatus($i, $type === 'document' ? ['onboarding', 'active', 'extended', 'on_hold', 'pending_completion', 'completed', 'certified'] : ['active', 'extended', 'on_hold', 'pending_completion'],
-        'This request is not available at this stage.');
+    $stages = match ($type) {
+        'document' => ['onboarding', 'active', 'extended', 'on_hold', 'pending_completion', 'completed', 'certified'],
+        'cancellation' => ['awaiting_mentor', 'onboarding'], // spec F: cancel before the start, admin approves
+        default => ['active', 'extended', 'on_hold', 'pending_completion'],
+    };
+    W::requireStatus($i, $stages, $type === 'cancellation' ? 'You can only ask to cancel before the internship starts. After that, ask to resign.' : 'This request is not available at this stage.');
     $reason = str($in, 'reason', 3000, true);
     $data = ['internship_id' => $i['id'], 'type' => $type, 'requested_by' => Auth::id(), 'requested_role' => $i['viewer'], 'reason' => $reason, 'created_at' => now()];
     if (in_array($type, ['extension', 'recommend_extension'], true)) {
@@ -933,7 +967,10 @@ $router->post('/internships/{id}/requests', function ($p) use ($load, $reqLabel)
     Audit::log('request_created', 'internship', $i['id'], null, ['request' => $id, 'type' => $type]);
     $who = $i['viewer'] === 'student' ? $i['student_name'] : $i['mentor_name'];
     if ($type === 'attendance_correction') W::notifyMentor($i, 'request', "{$reqLabel[$type]} from $who", $reason, W::mentorLink($i, 'requests'));
-    else {
+    elseif ($type === 'cancellation') {
+        Notify::role('admin', 'request', "Cancellation before start: {$i['student_name']}", $reason, '/admin/internships/' . $i['id'] . '?tab=requests');
+        Notify::company((int)$i['company_id'], 'request', "{$i['student_name']} asked to cancel before starting", $reason . ' The InternFinder admin will decide.', W::companyLink($i, 'requests'));
+    } else {
         Notify::company((int)$i['company_id'], 'request', "{$reqLabel[$type]}: {$i['student_name']}", $reason, '/company/approvals');
         if ($i['viewer'] === 'student') W::notifyMentor($i, 'request', "{$reqLabel[$type]} from $who", $reason, W::mentorLink($i, 'requests'));
     }
@@ -997,7 +1034,17 @@ $hrAction = function (array $i, string $action, ?string $reason, array $in = [])
                 Db::exec("UPDATE tasks SET status = 'cancelled', cancel_reason = 'Internship terminated', updated_at = ? WHERE internship_id = ? AND status IN ('scheduled','in_progress','revision_requested','submitted')", [now(), $id]);
             });
             $tell('Your internship has been terminated', $reason);
-            return 'Internship terminated.';
+            // Spec G: a company termination is reviewed by the admin within N working days; the outcome is recorded on the case.
+            if ($i['viewer'] === 'company') {
+                $days = Settings::int('termination_review_days');
+                $respond = today();
+                for ($k = 0; $k < $days;) { $respond = (new DateTime($respond))->modify('+1 day')->format('Y-m-d'); if ((int)date('N', strtotime($respond)) < 6) $k++; }
+                $cid = Db::insert('cases', ['kind' => 'issue', 'category' => 'termination_review', 'internship_id' => $id, 'company_id' => $i['company_id'],
+                    'raised_by' => Auth::id(), 'raised_role' => 'company', 'title' => "Termination review: {$i['student_name']}", 'description' => $reason,
+                    'status' => 'open', 'handler' => 'admin', 'respond_by' => $respond, 'created_at' => now(), 'updated_at' => now()]);
+                Notify::role('admin', 'case', "Review a termination: {$i['student_name']}", "{$i['company_name']} terminated the internship. Review by $respond.", "/admin/cases/$cid");
+            }
+            return 'Internship terminated. The InternFinder admin will review the termination.';
         case 'resign':
             Db::tx(function () use ($id, $reason) {
                 Workflow::internship($id, 'resigned', $reason ?: 'Resignation approved');
@@ -1021,6 +1068,51 @@ $hrAction = function (array $i, string $action, ?string $reason, array $in = [])
             Audit::log('completion_approved', 'internship', $id, null, ['override' => !$c['all_met'], 'reason' => $reason, 'score' => $score['score']]);
             $tell('Congratulations! Your internship is complete', "Final score: {$score['score']} ({$score['grade']}). Your certificate will be issued soon.");
             return 'Completion approved. You can now generate the certificate.';
+        case 'cancel':
+            // Spec F: cancelled before the start (admin only); the seat reopens.
+            if ($i['viewer'] !== 'admin') fail('Only the InternFinder admin can cancel a placement.', 403);
+            if (!$reason) fail('Give a reason for cancelling.');
+            Db::tx(function () use ($id, $reason, $i) {
+                Workflow::internship($id, 'cancelled', $reason);
+                Db::update('internships', ['outcome_reason' => $reason], 'id = ?', [$id]);
+                Db::exec("UPDATE offers SET status = 'revoked', updated_at = ? WHERE id = ? AND status = 'accepted'", [now(), $i['offer_id']]);
+                Workflow::application((int)$i['application_id'], 'offer_revoked', $reason);
+                Db::exec("UPDATE tasks SET status = 'cancelled', cancel_reason = 'Placement cancelled', updated_at = ? WHERE internship_id = ? AND status IN ('scheduled','in_progress','revision_requested','submitted')", [now(), $id]);
+                Workflow::syncFilled((int)$i['posting_id']);
+            });
+            $tell('Your placement was cancelled', $reason);
+            Notify::company((int)$i['company_id'], 'internship', "Placement cancelled: {$i['student_name']}", "$reason The seat is open again.", W::companyLink($i), true);
+            return 'Placement cancelled and the seat reopened.';
+        case 'interrupt':
+            // Spec G: the company shut down or stopped responding. The admin interrupts the placement; completed
+            // days carry over when the student is placed again (manual placement).
+            if ($i['viewer'] !== 'admin') fail('Only the InternFinder admin can interrupt a placement.', 403);
+            if (!$reason) fail('Give a reason for interrupting the placement.');
+            $m = W::metrics($i);
+            Db::tx(function () use ($id, $reason, $m) {
+                Workflow::internship($id, 'terminated', 'Interrupted: ' . $reason);
+                Db::update('internships', ['interrupted' => 1, 'outcome_reason' => 'Interrupted: ' . $reason, 'carried_days' => $m['attended_days'] ?? 0], 'id = ?', [$id]);
+                Db::exec("UPDATE tasks SET status = 'cancelled', cancel_reason = 'Placement interrupted', updated_at = ? WHERE internship_id = ? AND status IN ('scheduled','in_progress','revision_requested','submitted')", [now(), $id]);
+            });
+            Notify::user($sid, 'internship', 'Your placement was interrupted', "$reason The InternFinder team will help you find a new placement. Your completed days carry over.", W::studentLink(), true);
+            Notify::company((int)$i['company_id'], 'internship', "Placement interrupted: {$i['student_name']}", $reason, W::companyLink($i));
+            return 'Placement interrupted. Create a manual placement to reassign the student; completed days carry over.';
+        case 'change_start':
+            // Spec F: the company changes the start date before the internship starts; tasks shift and the intern acknowledges.
+            if (!in_array($i['status'], ['awaiting_mentor', 'onboarding'], true)) fail('The start date can only change before the internship starts.', 409);
+            $d = (string)($in['start_date'] ?? '');
+            if (!valid_date($d) || $d < today()) fail('Choose a new start date (today or later).');
+            if ($d === $i['start_date']) fail('That is already the start date.');
+            if (!$reason) fail('Give a reason for changing the start date.');
+            $shift = (int)(new DateTime($i['start_date']))->diff(new DateTime($d))->format('%r%a');
+            $end = (new DateTime($i['end_date']))->modify(($shift >= 0 ? '+' : '') . $shift . ' day')->format('Y-m-d');
+            Db::tx(function () use ($id, $d, $end, $shift) {
+                Db::update('internships', ['start_date' => $d, 'end_date' => $end, 'start_change_pending' => 1, 'updated_at' => now()], 'id = ?', [$id]);
+                Db::exec("UPDATE tasks SET scheduled_date = DATE_ADD(scheduled_date, INTERVAL ? DAY), due_date = DATE_ADD(due_date, INTERVAL ? DAY), updated_at = ? WHERE internship_id = ? AND status IN ('scheduled','in_progress')", [$shift, $shift, now(), $id]);
+            });
+            $tell('Your start date changed', "New dates: $d to $end. Reason: $reason. Please acknowledge on the Onboarding tab.");
+            Notify::role('admin', 'internship', "Start date changed: {$i['student_name']}", "{$i['company_name']} moved the start to $d. Reason: $reason", '/admin/internships/' . $id);
+            return "Start date moved to $d (end $end). The intern has been asked to acknowledge.";
         case 'incomplete':
             if (!$reason) fail('Give a reason for marking the internship incomplete.');
             Db::tx(function () use ($id, $reason) {
@@ -1051,7 +1143,7 @@ $router->post('/requests/{id}/decide', function ($p) use ($child, $hrAction, $re
     [$r, $i] = $child('internship_requests', (int)$p['id'], 'Request');
     if ($r['status'] !== 'pending') fail('This request has already been decided.', 409);
     $isCorrection = $r['type'] === 'attendance_correction';
-    W::only($i, $isCorrection ? ['mentor', 'company', 'admin'] : ['company', 'admin'], 'decide on this request');
+    W::only($i, $isCorrection ? ['mentor', 'company', 'admin'] : ($r['type'] === 'cancellation' ? ['admin'] : ['company', 'admin']), 'decide on this request');
     $in = Http::input();
     $decision = (string)($in['decision'] ?? '');
     $reason = str($in, 'reason', 2000);
@@ -1082,6 +1174,9 @@ $router->post('/requests/{id}/decide', function ($p) use ($child, $hrAction, $re
                     break;
                 case 'document':
                     $msg = 'Request approved. Send the document to the intern.';
+                    break;
+                case 'cancellation':
+                    $msg = $hrAction($i, 'cancel', 'Student cancelled before the start: ' . $r['reason']);
                     break;
             }
         }

@@ -74,3 +74,16 @@ export function useApi(path) {
 
   return { data, error, loading, reload, setData }
 }
+
+/** Keep unsent text in localStorage so an expired session or closed tab does not lose it. */
+export const drafts = {
+  get(key) {
+    try { return JSON.parse(localStorage.getItem('draft:' + key)) } catch { return null }
+  },
+  set(key, value) {
+    try { localStorage.setItem('draft:' + key, JSON.stringify(value)) } catch { /* storage full or blocked */ }
+  },
+  clear(key) {
+    try { localStorage.removeItem('draft:' + key) } catch { /* ignore */ }
+  },
+}

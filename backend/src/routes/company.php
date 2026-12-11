@@ -127,6 +127,9 @@ $router->get('/company/dashboard', function () use ($interviewRow) {
             Db::all("SELECT id FROM internships WHERE company_id = ? AND status IN ('active','extended')", [$cid])), fn($r) => $r === 'red')),
         'pending_completion' => (int)Db::value("SELECT COUNT(*) FROM internships WHERE company_id = ? AND status = 'pending_completion'", [$cid]),
         'certificates_to_issue' => (int)Db::value("SELECT COUNT(*) FROM internships WHERE company_id = ? AND status = 'completed'", [$cid]),
+        'reviews_overdue' => (int)Db::value("SELECT (SELECT COUNT(*) FROM daily_logs l JOIN internships i ON i.id = l.internship_id WHERE i.company_id = ? AND l.status = 'submitted' AND l.submitted_at < ?)
+            + (SELECT COUNT(*) FROM tasks t JOIN internships i ON i.id = t.internship_id WHERE i.company_id = ? AND t.status = 'submitted' AND t.submitted_at < ?)",
+            [$cid, gmdate('Y-m-d H:i:s', time() - Settings::int('review_reminder_hours') * 3600), $cid, gmdate('Y-m-d H:i:s', time() - Settings::int('review_reminder_hours') * 3600)]),
         'open_disputes' => (int)Db::value("SELECT COUNT(*) FROM cases WHERE company_id = ? AND kind = 'dispute' AND status IN ('open','responded') AND handler = 'company'", [$cid]),
         'disputes_due' => (int)Db::value("SELECT COUNT(*) FROM cases WHERE company_id = ? AND kind = 'dispute' AND status = 'open' AND handler = 'company' AND respond_by <= ?", [$cid, \App\today()]),
         'approvals' => (int)Db::value("SELECT (SELECT COUNT(*) FROM leave_requests l JOIN internships i ON i.id = l.internship_id WHERE i.company_id = ? AND l.status = 'escalated')
@@ -141,7 +144,7 @@ $router->get('/company/dashboard', function () use ($interviewRow) {
 $companyOut = function (int $cid): array {
     $c = Db::one("SELECT c.*, f.original_name doc_name FROM companies c LEFT JOIN files f ON f.id = c.registration_doc_file_id WHERE c.id = ?", [$cid]);
     return [
-        'id' => (int)$c['id'], 'name' => $c['name'], 'registration_no' => $c['registration_no'], 'industry' => $c['industry'],
+        'id' => (int)$c['id'], 'version' => iso($c['updated_at'] ?? $c['created_at']), 'name' => $c['name'], 'registration_no' => $c['registration_no'], 'industry' => $c['industry'],
         'company_size' => $c['company_size'], 'address' => $c['address'], 'city' => $c['city'], 'website' => $c['website'],
         'phone' => $c['phone'], 'about' => $c['about'], 'logo_file_id' => $c['logo_file_id'] ? (int)$c['logo_file_id'] : null,
         'registration_doc_file_id' => $c['registration_doc_file_id'] ? (int)$c['registration_doc_file_id'] : null, 'doc_name' => $c['doc_name'],
@@ -155,6 +158,7 @@ $router->put('/company/profile', function () use ($companyOut) {
     $cid = Auth::companyId();
     $in = Http::input();
     $old = Db::one("SELECT * FROM companies WHERE id = ?", [$cid]);
+    Http::checkVersion($old['updated_at'] ?? $old['created_at']);
     $web = str($in, 'website', 255);
     if ($web !== null && !filter_var($web, FILTER_VALIDATE_URL)) fail('Website must be a full link starting with https://');
     $data = [
@@ -435,13 +439,30 @@ $router->post('/company/postings', function () use ($postingData) {
 $router->put('/company/postings/{id}', function ($p) use ($ownPosting, $postingData) {
     $row = $ownPosting((int)$p['id']);
     if (in_array($row['status'], ['archived', 'closed'], true)) fail('Closed or archived postings cannot be edited.', 409);
+    Http::checkVersion($row['updated_at'] ?? $row['created_at']);
     $data = $postingData(Http::input(), $row);
-    if ($data['deadline'] < today() && $data['deadline'] !== $row['deadline']) fail('The deadline cannot be in the past.');
-    if ($row['deadline'] !== $data['deadline']) $data['expiry_reminded'] = 0;
+    $deadlineMoved = $row['deadline'] !== $data['deadline'];
+    if ($data['deadline'] < today() && $deadlineMoved) fail('The deadline cannot be in the past.');
+    // Spec B: the deadline can be extended only while Published or Expired (not Filled).
+    if ($deadlineMoved && in_array($row['status'], ['filled', 'paused'], true)) fail('The deadline can only be changed while the posting is live or expired, not while it is ' . Workflow::label($row['status']) . '.', 409);
+    if ($deadlineMoved) $data['expiry_reminded'] = 0;
+    // Spec B: material changes notify every applicant and allow free withdrawal.
+    $material = [];
+    foreach (['duration_weeks' => 'duration', 'stipend_amount' => 'stipend', 'location' => 'location', 'mode' => 'work mode', 'start_date' => 'start date'] as $k => $label) {
+        if ((string)($row[$k] ?? '') !== (string)($data[$k] ?? '') && !($k === 'stipend_amount' && (float)$row[$k] === (float)$data[$k] && $row[$k] !== null && $data[$k] !== null)) $material[] = $label;
+    }
     Db::update('postings', $data, 'id = ?', [$row['id']]);
+    $open = "'" . implode("','", Workflow::OPEN_APPLICATION) . "'";
+    $applicants = in_array($row['status'], ['draft'], true) ? [] : Db::all("SELECT id, student_id FROM applications WHERE posting_id = ? AND status IN ($open)", [$row['id']]);
+    if ($material && $applicants) {
+        Db::exec("UPDATE applications SET free_withdrawal = 1 WHERE posting_id = ? AND status IN ($open)", [$row['id']]);
+        foreach ($applicants as $a) Notify::user((int)$a['student_id'], 'application', "\"{$data['title']}\" has changed", 'The company changed the ' . implode(', ', $material) . '. Check the details. You can withdraw your application without penalty, even if you have an offer.', '/student/applications', true);
+    } elseif ($deadlineMoved && $data['deadline'] > $row['deadline'] && $applicants) {
+        foreach ($applicants as $a) Notify::user((int)$a['student_id'], 'application', "Deadline extended: {$data['title']}", "Applications now close on {$data['deadline']}.", '/student/applications');
+    }
     Audit::log('posting_updated', 'posting', $row['id'], ['deadline' => $row['deadline'], 'seats' => $row['seats']], ['deadline' => $data['deadline'], 'seats' => $data['seats']]);
     if ($row['status'] === 'published' || $row['status'] === 'filled') Workflow::syncFilled((int)$row['id']);
-    return ['message' => 'Posting saved.'];
+    return ['message' => 'Posting saved.' . ($material && $applicants ? ' ' . count($applicants) . ' applicant(s) were told about the change.' : '')];
 }, $C);
 
 /**
@@ -467,10 +488,13 @@ $router->post('/company/postings/{id}/action', function ($p) use ($ownPosting) {
     }
     if ($action === 'delete' && Db::value("SELECT 1 FROM applications WHERE posting_id = ?", [$row['id']])) fail('Postings with applications cannot be deleted. Close or archive it instead.', 409);
     if ($action === 'submit' && !in_array($row['status'], ['draft', 'returned'], true)) fail('Only drafts can be submitted.', 409);
-    Db::tx(fn() => Workflow::posting((int)$row['id'], $to, $reason));
+    $closed = Db::tx(function () use ($row, $to, $reason) {
+        Workflow::posting((int)$row['id'], $to, $reason);
+        return $to === 'closed' ? Workflow::closeApplications((int)$row['id'], 'The company closed this posting.') : 0;
+    });
     if ($to === 'pending_review') Notify::role('admin', 'posting', "Posting awaiting approval: {$row['title']}", '', '/admin/postings');
     $msg = ['published' => 'Posting is live.', 'pending_review' => 'Sent to the administrator for approval.', 'paused' => 'Posting paused.',
-        'closed' => 'Posting closed to new applications.', 'archived' => 'Posting archived.', 'deleted' => 'Draft deleted.'][$to];
+        'closed' => 'Posting closed.' . ($closed ? " $closed open application(s) were closed and the students told." : ''), 'archived' => 'Posting archived.', 'deleted' => 'Draft deleted.'][$to];
     return ['message' => $msg, 'status' => $to];
 }, $C);
 

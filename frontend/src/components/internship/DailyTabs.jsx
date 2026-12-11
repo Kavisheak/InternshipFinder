@@ -7,6 +7,31 @@ import { LEAVE_TYPE, Metric, RiskBadge, WsBadge, toForm, useWs } from './shared'
 
 // ====================================================================== overview
 
+/** Start confirmation, changed start date and carry-over notices (spec F, G). */
+function StartNotices() {
+  const { i, reload } = useWs()
+  const [busy, run] = useAction()
+  const student = i.viewer === 'student'
+  const needsConfirm = ['active', 'extended', 'onboarding'].includes(i.status) && !i.start_confirmed_at && i.start_date <= todayStr()
+  return (
+    <>
+      {i.start_change_pending && (student
+        ? <Alert tone="amber" icon={CalendarDays} title="Your start date changed" action={<Button size="sm" loading={busy} onClick={() => run(() => api.post(`/internships/${i.id}/start-date/ack`)).then((r) => r && reload())}>I acknowledge</Button>}>
+            New dates: {fmtDate(i.start_date)} – {fmtDate(i.end_date)}. Please confirm you have seen this.
+          </Alert>
+        : <Alert tone="amber" icon={CalendarDays} title="Waiting for the intern to acknowledge the new start date" />)}
+      {needsConfirm && (student
+        ? <Alert tone="blue" icon={CheckCircle2} title="Have you started your internship?" action={<Button size="sm" loading={busy} onClick={() => run(() => api.post(`/internships/${i.id}/confirm-start`)).then((r) => r && reload())}>Yes, I have started</Button>}>
+            Confirm your first day so your company and mentor know you have joined.
+          </Alert>
+        : <Alert tone="amber" icon={AlertTriangle} title="The intern has not confirmed their start yet" />)}
+      {i.carried_days > 0 && <Alert tone="blue" title={`${i.carried_days} day${i.carried_days === 1 ? '' : 's'} carried over`}>Days completed in an earlier placement that was interrupted count towards attendance here.</Alert>}
+      {i.interrupted && <Alert tone="amber" title="This placement was interrupted">The InternFinder team ended it because the company could not continue. Completed days carry over to the next placement.</Alert>}
+      {i.manual && !student && <p className="text-xs text-slate-500">Manual placement created by the InternFinder admin.</p>}
+    </>
+  )
+}
+
 export function OverviewTab({ go }) {
   const { i, reload } = useWs()
   const [busy, run] = useAction()
@@ -18,6 +43,7 @@ export function OverviewTab({ go }) {
 
   return (
     <div className="space-y-6">
+      <StartNotices />
       {i.status === 'awaiting_mentor' && <Alert tone="blue" title="The company is assigning a mentor">You'll be notified as soon as a mentor is assigned.</Alert>}
       {i.status === 'onboarding' && <Alert tone="green" title={`Starts on ${fmtDate(i.start_date)}`}>{student ? 'Complete your onboarding checklist before day one.' : 'Prepare the onboarding checklist and plan the first tasks.'}</Alert>}
       {i.status === 'on_hold' && <Alert tone="amber" title="This internship is on hold">Check-in, task scheduling and log deadlines are paused until it resumes.</Alert>}
@@ -144,7 +170,11 @@ export function OnboardingTab() {
     <Loadable state={state}>
       {({ items }) => {
         const done = items.filter((x) => x.done).length
+        const missing = items.filter((x) => x.owner === 'student' && x.kind === 'upload' && !x.done).length
         return (
+          <div className="space-y-6">
+          <StartNotices />
+          {missing > 0 && i.status === 'onboarding' && <Alert tone="amber" title="Required documents">The internship cannot start until the intern uploads {missing === 1 ? 'the last document' : `${missing} documents`}.</Alert>}
           <Card title="Onboarding checklist" subtitle={`${done} of ${items.length} done`}>
             <ProgressBar value={(done / Math.max(1, items.length)) * 100} className="mb-5" />
             <ul className="divide-y divide-slate-100">
@@ -171,6 +201,7 @@ export function OnboardingTab() {
               })}
             </ul>
           </Card>
+          </div>
         )
       }}
     </Loadable>

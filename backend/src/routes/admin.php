@@ -1,8 +1,8 @@
 <?php
 declare(strict_types=1);
 
-use App\{Audit, Auth, Db, Domain, Http, Notify, Router, Settings, Workflow};
-use function App\{fail, iso, json_list, now, str};
+use App\{Audit, Auth, Db, Domain, Http, Mailer, Notify, Router, Settings, Workflow};
+use function App\{fail, int_or_null, iso, json_list, now, str, today, valid_date};
 
 /** @var Router $router */
 $A = ['admin'];
@@ -50,7 +50,7 @@ $router->get('/admin/companies', function () {
         'id' => (int)$c['id'], 'name' => $c['name'], 'registration_no' => $c['registration_no'], 'industry' => $c['industry'],
         'city' => $c['city'], 'website' => $c['website'], 'about' => $c['about'], 'status' => $c['status'], 'status_reason' => $c['status_reason'],
         'owner_name' => $c['owner_name'], 'owner_email' => $c['owner_email'],
-        'registration_doc_file_id' => $c['registration_doc_file_id'] ? (int)$c['registration_doc_file_id'] : null,
+        'registration_doc_file_id' => $c['registration_doc_file_id'] ? (int)$c['registration_doc_file_id'] : null, 'warnings' => (int)$c['warnings'],
         'live_postings' => (int)$c['live_postings'], 'active_interns' => (int)$c['active_interns'],
         'created_at' => iso($c['created_at']), 'verified_at' => iso($c['verified_at']),
     ], $rows)];
@@ -68,14 +68,17 @@ $router->post('/admin/companies/{id}/status', function ($p) {
     $affected = Db::tx(function () use ($c, $to, $reason) {
         Db::update('companies', ['status' => $to, 'status_reason' => $reason, 'updated_at' => now()] + ($to === 'verified' ? ['verified_at' => now()] : []), 'id = ?', [$c['id']]);
         $affected = [];
-        if (in_array($to, ['suspended', 'deactivated'], true)) {
-            // Live internships go on hold; their postings are hidden automatically (browse only lists verified companies).
+        // Spec A: a suspended company's postings are hidden (browse lists verified companies only) and existing
+        // placements continue. A deactivated (closed) company's live internships go on hold so the admin can
+        // interrupt and reassign them; its live postings close.
+        if ($to === 'deactivated') {
             foreach (Db::all("SELECT id, student_id FROM internships WHERE company_id = ? AND status IN ('active','extended')", [$c['id']]) as $i) {
-                Workflow::internship((int)$i['id'], 'on_hold', "Company $to: $reason");
+                Workflow::internship((int)$i['id'], 'on_hold', "Company deactivated: $reason");
                 $affected[] = (int)$i['student_id'];
             }
-            if ($to === 'deactivated') {
-                Db::exec("UPDATE postings SET status = 'closed', updated_at = ? WHERE company_id = ? AND status IN ('published','paused')", [now(), $c['id']]);
+            foreach (Db::all("SELECT id FROM postings WHERE company_id = ? AND status IN ('published','paused')", [$c['id']]) as $p) {
+                Workflow::posting((int)$p['id'], 'closed', 'Company deactivated');
+                Workflow::closeApplications((int)$p['id'], 'The company is no longer on InternFinder.');
             }
         }
         if ($to === 'verified' && $c['status'] === 'suspended') {
@@ -116,6 +119,61 @@ $router->get('/admin/users', function () {
     ], $rows)];
 }, $A);
 
+/**
+ * Bulk student import (spec J): CSV with a header row: name,email[,university,degree]. Without `commit` it only
+ * validates and returns a row-by-row report; with `commit` it creates the valid rows and emails each student a link
+ * to set their password (valid 7 days).
+ */
+$router->post('/admin/users/import', function () {
+    $in = Http::input();
+    $csv = (string)($in['csv'] ?? '');
+    if (trim($csv) === '') fail('Paste or upload a CSV file first.');
+    if (strlen($csv) > 1_000_000) fail('The file is too large (max 1 MB).');
+    $lines = preg_split('/\r\n|\n|\r/', trim($csv));
+    $header = array_map(fn($h) => strtolower(trim($h)), str_getcsv(array_shift($lines)));
+    foreach (['name', 'email'] as $need) if (!in_array($need, $header, true)) fail("The first row must be a header with at least: name, email (missing \"$need\").");
+    if (count($lines) > 500) fail('Import at most 500 rows at a time.');
+    $rows = [];
+    $seen = [];
+    foreach ($lines as $n => $line) {
+        if (trim($line) === '') continue;
+        $cells = str_getcsv($line);
+        $r = [];
+        foreach ($header as $k => $h) $r[$h] = trim((string)($cells[$k] ?? ''));
+        $email = strtolower($r['email'] ?? '');
+        $errors = [];
+        if (($r['name'] ?? '') === '') $errors[] = 'Name is missing';
+        elseif (mb_strlen($r['name']) > 150) $errors[] = 'Name is too long';
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL)) $errors[] = 'Email is not valid';
+        elseif (isset($seen[$email])) $errors[] = 'Email appears twice in the file (row ' . $seen[$email] . ')';
+        elseif (Db::value("SELECT 1 FROM users WHERE email = ?", [$email])) $errors[] = 'An account with this email already exists';
+        $seen[$email] = $seen[$email] ?? $n + 2;
+        $rows[] = ['row' => $n + 2, 'name' => $r['name'] ?? '', 'email' => $email, 'university' => mb_substr($r['university'] ?? '', 0, 190), 'degree' => mb_substr($r['degree'] ?? '', 0, 150), 'errors' => $errors];
+    }
+    $valid = array_values(array_filter($rows, fn($r) => !$r['errors']));
+    if (empty($in['commit'])) return ['rows' => $rows, 'valid' => count($valid), 'invalid' => count($rows) - count($valid)];
+    if (!$valid) fail('There are no valid rows to import.');
+    $tokens = Db::tx(function () use ($valid) {
+        $out = [];
+        foreach ($valid as $r) {
+            $token = bin2hex(random_bytes(32));
+            $uid = Db::insert('users', ['email' => $r['email'], 'password_hash' => password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), 'role' => 'student',
+                'name' => $r['name'], 'status' => 'active', 'email_verified_at' => now(), 'reset_token' => hash('sha256', $token),
+                'reset_expires' => gmdate('Y-m-d H:i:s', time() + 7 * 86400), 'created_at' => now()]);
+            $parts = preg_split('/\s+/', $r['name'], 2);
+            Db::insert('student_profiles', ['user_id' => $uid, 'first_name' => $parts[0], 'last_name' => $parts[1] ?? null,
+                'university' => $r['university'] ?: null, 'degree' => $r['degree'] ?: null, 'updated_at' => now()]);
+            $out[] = [$uid, $r, $token];
+        }
+        return $out;
+    });
+    foreach ($tokens as [$uid, $r, $token]) {
+        Mailer::send($r['email'], $r['name'], 'Your InternFinder account', 'An administrator created an InternFinder account for you. Use the link below to choose your password. It is valid for 7 days.', "/reset-password?token=$token");
+    }
+    Audit::log('users_imported', 'user', null, null, ['count' => count($tokens), 'skipped' => count($rows) - count($valid)]);
+    return ['message' => count($tokens) . ' student account(s) created and emailed a link to set their password.' . (count($rows) > count($valid) ? ' ' . (count($rows) - count($valid)) . ' row(s) with errors were skipped.' : ''), 'created' => count($tokens)];
+}, $A);
+
 $router->post('/admin/users/{id}/status', function ($p) {
     $u = Db::one("SELECT * FROM users WHERE id = ? AND deleted_at IS NULL", [(int)$p['id']]);
     if (!$u) fail('User not found.', 404);
@@ -130,9 +188,16 @@ $router->post('/admin/users/{id}/status', function ($p) {
         Db::update('users', ['status' => 'active', 'updated_at' => now()], 'id = ?', [$u['id']]);
     } elseif ($action === 'unlock') {
         Db::update('users', ['locked_until' => null, 'failed_attempts' => 0], 'id = ?', [$u['id']]);
+    } elseif ($action === 'approve' || $action === 'reject') {
+        if ($u['status'] !== 'pending') fail('This account is not waiting for approval.', 409);
+        if ($action === 'reject' && !$reason) fail('Please give a reason for this action.');
+        Db::update('users', ['status' => $action === 'approve' ? 'active' : 'disabled', 'updated_at' => now()], 'id = ?', [$u['id']]);
+        Mailer::send($u['email'], (string)$u['name'], $action === 'approve' ? 'Your InternFinder account is approved' : 'Your InternFinder account was not approved',
+            $action === 'approve' ? 'An administrator approved your account. You can now sign in.' : "An administrator did not approve your account. Reason: $reason", $action === 'approve' ? '/login' : '');
     } else fail('Unknown action.');
     Audit::log('user_' . $action, 'user', $u['id'], ['status' => $u['status']], ['reason' => $reason]);
-    return ['message' => ['disable' => 'Account disabled.', 'enable' => 'Account enabled.', 'unlock' => 'Account unlocked.'][$action]];
+    return ['message' => ['disable' => 'Account disabled.', 'enable' => 'Account enabled.', 'unlock' => 'Account unlocked.',
+        'approve' => 'Account approved.', 'reject' => 'Account rejected.'][$action]];
 }, $A);
 
 // ---------------------------------------------------------------- postings moderation
@@ -162,12 +227,94 @@ $router->post('/admin/postings/{id}/review', function ($p) {
         $to = 'closed';
     } else fail('Unknown decision.');
     Workflow::requireReason($to, $reason);
-    Db::tx(fn() => Workflow::posting((int)$row['id'], $to, $reason));
+    $prohibited = $to === 'closed' && !empty($in['prohibited']);
+    $warnings = Db::tx(function () use ($row, $to, $reason, $prohibited) {
+        Workflow::posting((int)$row['id'], $to, $reason);
+        if ($to === 'closed') Workflow::closeApplications((int)$row['id'], 'The posting was taken down by the administrator.');
+        if (!$prohibited) return 0;
+        Db::exec("UPDATE companies SET warnings = warnings + 1 WHERE id = ?", [$row['company_id']]);
+        return (int)Db::value("SELECT warnings FROM companies WHERE id = ?", [$row['company_id']]);
+    });
+    if ($prohibited) {
+        Audit::log('company_warned', 'company', $row['company_id'], null, ['posting' => $row['id'], 'warnings' => $warnings, 'reason' => $reason]);
+        Notify::company((int)$row['company_id'], 'company', 'Warning: prohibited content', "\"{$row['title']}\" was taken down for breaking the posting rules: $reason. Repeated offences can lead to suspension.", '/company/postings', true);
+        if ($warnings >= 2) Notify::role('admin', 'company', 'Company flagged for repeated prohibited content', Domain::companyName((int)$row['company_id']) . " now has $warnings warnings.", '/admin/companies');
+    }
     $msg = ['published' => ['Posting approved', "\"{$row['title']}\" is now live."],
         'returned' => ['Posting returned for changes', "\"{$row['title']}\": $reason"],
         'closed' => ['Posting closed by the administrator', "\"{$row['title']}\": $reason"]][$to];
     Notify::company((int)$row['company_id'], 'posting', $msg[0], $msg[1], '/company/postings', true);
     return ['message' => $msg[0] . '.'];
+}, $A);
+
+// ---------------------------------------------------------------- manual placements (spec D, G)
+
+/** Options for the manual placement form: verified companies, students without a live internship, interrupted placements. */
+$router->get('/admin/placements/options', function () {
+    return [
+        'companies' => array_map(fn($c) => ['value' => (int)$c['id'], 'label' => $c['name']], Db::all("SELECT id, name FROM companies WHERE status = 'verified' ORDER BY name")),
+        'students' => array_map(fn($u) => ['value' => (int)$u['id'], 'label' => trim($u['sname']) ?: $u['name'], 'email' => $u['email']],
+            Db::all("SELECT u.id, u.name, u.email, CONCAT_WS(' ', sp.first_name, sp.last_name) sname FROM users u LEFT JOIN student_profiles sp ON sp.user_id = u.id
+                     WHERE u.role = 'student' AND u.status = 'active' AND u.deleted_at IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM internships i WHERE i.student_id = u.id AND i.status IN ('awaiting_mentor','onboarding','active','on_hold','extended','pending_completion'))
+                     ORDER BY sname, u.name")),
+        'interrupted' => array_map(fn($i) => ['value' => (int)$i['id'], 'student_id' => (int)$i['student_id'], 'label' => "{$i['company']} · {$i['title']} ({$i['carried_days']} days)", 'carried_days' => (float)$i['carried_days']],
+            Db::all("SELECT i.id, i.student_id, i.carried_days, c.name company, p.title FROM internships i JOIN companies c ON c.id = i.company_id JOIN postings p ON p.id = i.posting_id
+                     WHERE i.interrupted = 1 AND NOT EXISTS (SELECT 1 FROM internships n WHERE n.carried_from = i.id)")),
+    ];
+}, $A);
+
+/**
+ * Create a placement for a student who found an internship outside the platform, or reassign a student whose
+ * placement was interrupted (carrying over completed days). Creates an internal closed posting, an accepted offer
+ * and the internship (Awaiting mentor), so the normal workflow continues from mentor allocation.
+ */
+$router->post('/admin/placements', function () {
+    $in = Http::input();
+    $sid = (int)($in['student_id'] ?? 0);
+    $cid = (int)($in['company_id'] ?? 0);
+    $student = Db::one("SELECT id FROM users WHERE id = ? AND role = 'student' AND status = 'active' AND deleted_at IS NULL", [$sid]);
+    if (!$student) fail('Choose an active student.');
+    if (Domain::liveInternship($sid)) fail('This student already has a live internship.', 409);
+    $company = Db::one("SELECT id, name FROM companies WHERE id = ? AND status = 'verified'", [$cid]);
+    if (!$company) fail('Choose a verified company.');
+    $title = str($in, 'title', 190, true, 'Role title');
+    $start = (string)($in['start_date'] ?? '');
+    $end = (string)($in['end_date'] ?? '');
+    if (!valid_date($start) || !valid_date($end) || $end <= $start) fail('Choose a start date and a later end date.');
+    if ($start < today()) fail('The start date cannot be in the past.');
+    $verification = str($in, 'verification', 2000, true, 'How the placement was verified');
+    $from = int_or_null($in['carry_from'] ?? null);
+    $carried = 0.0;
+    if ($from) {
+        $old = Db::one("SELECT * FROM internships WHERE id = ? AND interrupted = 1", [$from]);
+        if (!$old || (int)$old['student_id'] !== $sid) fail('Choose an interrupted placement of this student to carry days from.');
+        if (Db::value("SELECT 1 FROM internships WHERE carried_from = ?", [$from])) fail('Days from that placement were already carried over.', 409);
+        $carried = (float)$old['carried_days'];
+    }
+    $stipend = $in['stipend_amount'] ?? null;
+    if ($stipend !== null && $stipend !== '' && (!is_numeric($stipend) || $stipend < 0)) fail('Stipend must be a positive amount.');
+    $weeks = max(1, (int)ceil(((new DateTime($start))->diff(new DateTime($end))->days + 1) / 7));
+
+    $iid = Db::tx(function () use ($sid, $cid, $title, $start, $end, $verification, $from, $carried, $stipend, $weeks) {
+        $pid = Db::insert('postings', ['company_id' => $cid, 'title' => $title, 'description' => "Manual placement created by the InternFinder admin. $verification",
+            'required_skills' => '[]', 'preferred_skills' => '[]', 'screening_questions' => '[]', 'seats' => 1, 'mode' => 'onsite', 'duration_weeks' => $weeks,
+            'start_date' => $start, 'stipend_amount' => ($stipend === null || $stipend === '') ? null : $stipend, 'deadline' => today(),
+            'status' => 'closed', 'created_by' => Auth::id(), 'created_at' => now(), 'updated_at' => now()]);
+        $aid = Db::insert('applications', ['posting_id' => $pid, 'student_id' => $sid, 'status' => 'offer_accepted', 'created_at' => now(), 'updated_at' => now()]);
+        Db::insert('application_status_history', ['application_id' => $aid, 'from_status' => null, 'to_status' => 'offer_accepted', 'reason' => 'Manual placement', 'changed_by' => Auth::id(), 'created_at' => now()]);
+        $oid = Db::insert('offers', ['application_id' => $aid, 'start_date' => $start, 'end_date' => $end, 'stipend_amount' => ($stipend === null || $stipend === '') ? null : $stipend,
+            'acceptance_deadline' => now(), 'status' => 'accepted', 'responded_at' => now(), 'terms' => 'Manual placement', 'created_by' => Auth::id(), 'created_at' => now()]);
+        $iid = Db::insert('internships', ['offer_id' => $oid, 'application_id' => $aid, 'student_id' => $sid, 'company_id' => $cid, 'posting_id' => $pid,
+            'start_date' => $start, 'end_date' => $end, 'status' => 'awaiting_mentor', 'manual' => 1, 'carried_from' => $from, 'carried_days' => $carried, 'created_at' => now()]);
+        Db::insert('internship_status_history', ['internship_id' => $iid, 'from_status' => null, 'to_status' => 'awaiting_mentor',
+            'reason' => 'Manual placement: ' . $verification, 'changed_by' => Auth::id(), 'created_at' => now()]);
+        return $iid;
+    });
+    Audit::log('manual_placement', 'internship', $iid, null, ['student' => $sid, 'company' => $cid, 'carry_from' => $from, 'carried_days' => $carried]);
+    Notify::company($cid, 'internship', 'A placement was added by InternFinder', Domain::studentName($sid) . " will join as \"$title\" from $start. Assign a mentor.", '/company/mentors', true);
+    Notify::user($sid, 'internship', 'Your placement is set up', "{$company['name']} · $title, $start to $end." . ($carried ? " $carried completed day(s) carried over." : ''), '/student/internship', true);
+    return ['id' => $iid, 'message' => 'Placement created. The company will assign a mentor next.'];
 }, $A);
 
 // ---------------------------------------------------------------- internships (read-only oversight)
@@ -225,7 +372,8 @@ $router->put('/admin/settings', function () {
             if (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $v)) fail("$label must be a time like 09:15.");
         } elseif ($type === 'text') {
             $v = trim((string)$in[$k]);
-            if ($v === '' || mb_strlen($v) > 1000) fail("$label cannot be empty.");
+            if (($v === '' && $k !== 'student_email_domains') || mb_strlen($v) > 1000) fail("$label cannot be empty.");
+            if ($k === 'timezone' && !in_array($v, timezone_identifiers_list(), true)) fail('Time zone must be a name like Asia/Colombo.');
         } else {
             if (!is_numeric($in[$k]) || (int)$in[$k] < 0 || (int)$in[$k] > 100000) fail("$label must be a positive number.");
             $v = (string)(int)$in[$k];

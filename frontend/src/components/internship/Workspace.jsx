@@ -27,10 +27,11 @@ function tabsFor(i) {
   if (RUNNING.includes(i.status)) t.push({ key: 'feedback', label: 'Feedback' })
   if (STARTED.includes(i.status)) t.push({ key: 'evaluations', label: 'Evaluations' })
   if (STARTED.includes(i.status)) t.push({ key: 'report', label: 'Final report' })
-  if (RUNNING.includes(i.status) && v !== 'admin') t.push({ key: 'requests', label: 'Requests' })
+  if ((RUNNING.includes(i.status) || (i.status === 'awaiting_mentor' && v === 'student')) && v !== 'admin') t.push({ key: 'requests', label: 'Requests' })
   if (RUNNING.includes(i.status)) t.push({ key: 'messages', label: 'Messages', count: i.unread_messages || undefined })
   if (RUNNING.includes(i.status)) t.push({ key: 'disputes', label: 'Disputes', count: i.open_disputes || undefined })
-  if (v !== 'mentor' && (v !== 'student' || ['pending_completion', ...ENDED].includes(i.status)) && RUNNING.includes(i.status)) t.push({ key: 'completion', label: 'Completion' })
+  if (v !== 'mentor' && (v !== 'student' || ['pending_completion', ...ENDED].includes(i.status)) && (RUNNING.includes(i.status) || (i.status === 'awaiting_mentor' && v !== 'student')))
+    t.push({ key: 'completion', label: i.status === 'awaiting_mentor' || i.status === 'onboarding' ? 'Actions' : 'Completion' })
   if (ENDED.includes(i.status) || i.certificate) t.push({ key: 'certificate', label: v === 'student' ? 'Certificate' : 'Certificate' })
   return t
 }

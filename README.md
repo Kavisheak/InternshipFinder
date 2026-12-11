@@ -76,6 +76,62 @@ Assumptions:
   spec lets interns contest. Everything else is a problem report.
 - Messages refresh every 10 seconds (polling, no websockets), which suits XAMPP hosting.
 
+## Phase 4 scope
+
+Phase 4 covers the spec's last build step: every Section 10 situation, security hardening,
+tests and deployment.
+
+- **Situations.** Every row of Section 10 is handled. [docs/SITUATIONS.md](docs/SITUATIONS.md)
+  lists each row, how it is met, and the test that covers it. New in this phase:
+  - pending approval for student emails outside the institution list
+  - CSV bulk import of students with a row-by-row report
+  - manual placements
+  - company warnings for prohibited postings
+  - auto-closing applications when a posting closes, with notices about material changes
+    and free withdrawal
+  - start confirmation, start-date changes and cancellation before the start
+  - interrupted placements, with completed days carried over to a new placement
+  - an admin review case for every termination
+  - reminders for stale applications, late allocations, evening logs, slow reviews and
+    overdue evaluations
+- **Security.**
+  - Login, register and password reset are rate-limited.
+  - Sessions end after 2 idle hours.
+  - Security headers are sent (frame blocking, CSP on API responses, HSTS on HTTPS).
+  - Edits are protected by optimistic locking.
+  - Download file names are sanitised.
+  - The web app shows a 403 page, and denied access is written to the audit log.
+  - Unsent daily logs and applications are kept as local drafts.
+- **Docs.**
+  - [docs/API.md](docs/API.md): API conventions.
+  - [docs/API-ROUTES.md](docs/API-ROUTES.md): every route, generated with
+    `php backend/database/api-docs.php`.
+  - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): Apache, `.env`, HTTPS, scheduled jobs and
+    backups.
+
+Assumptions:
+- Coordinator duties go to the admin, and to HR for mentor allocation. There is one
+  evaluator, the company mentor, so the "mentor vs supervisor" rows do not apply.
+- Sessions use secure cookies with an idle timeout instead of refresh tokens.
+
+## Tests
+
+The API suites run against a throwaway database (`internfinder_test`) on a private port.
+Your normal database is never touched.
+
+```bash
+pip install requests
+python backend/tests/run_all.py            # every suite
+python backend/tests/run_all.py phase4     # just one
+```
+
+| Suite | What it checks |
+| --- | --- |
+| `test_phase1.py` – `test_phase3.py` | The full workflow, from registration to certificate |
+| `test_phase4.py` | The Section 10 situations added in Phase 4 |
+| `test_access.py` | Every route, for every role: 401 without sign-in and 403 for the wrong role |
+| `test_security.py` | Headers, CSRF, cookies, rate limits, SQL injection, file access and uploads |
+
 ## Run it locally (XAMPP)
 
 Needs PHP 8.1+, MySQL/MariaDB and Node 18+.
@@ -134,3 +190,4 @@ with real SMTP settings. Set `MAIL_ENABLED=0` to switch email off entirely.
 - Uploaded files are stored in `backend/storage/` (git-ignored) and are served only
   through `/api/files/{id}` with permission checks.
 - Non-GET API requests need the `X-Requested-With: XMLHttpRequest` header (CSRF guard).
+- See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the production checklist.

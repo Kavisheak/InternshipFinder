@@ -37,7 +37,8 @@ export default function Moderation() {
         <Modal open onClose={() => setView(null)} size="lg" title={view.title} subtitle={view.company_name}
           footer={<>
             {view.status === 'pending_review' && <><Button variant="secondary" onClick={() => setAct({ p: view, decision: 'return' })}>Return for changes</Button><Button variant="success" onClick={() => setAct({ p: view, decision: 'approve' })}>Approve & publish</Button></>}
-            {['published', 'paused'].includes(view.status) && <Button variant="danger-soft" onClick={() => setAct({ p: view, decision: 'close' })}>Take down</Button>}
+            {['published', 'paused'].includes(view.status) && <Button variant="secondary" onClick={() => setAct({ p: view, decision: 'close' })}>Take down</Button>}
+            {['published', 'paused'].includes(view.status) && <Button variant="danger-soft" onClick={() => setAct({ p: view, decision: 'close', prohibited: true })}>Take down: prohibited content</Button>}
           </>}>
           <div className="mb-4"><StatusBadge status={view.status} /></div>
           <p className="prose-text">{view.description}</p>
@@ -46,10 +47,11 @@ export default function Moderation() {
           {view.screening_questions.length > 0 && <><p className="mt-5 text-xs font-medium uppercase tracking-wide text-slate-500">Screening questions</p><ul className="mt-1 list-disc pl-5 text-sm">{view.screening_questions.map((q) => <li key={q}>{q}</li>)}</ul></>}
         </Modal>
       )}
-      <ConfirmDialog open={Boolean(act)} onClose={() => setAct(null)} title={act ? { approve: 'Approve this posting?', return: 'Return for changes?', close: 'Take down this posting?' }[act.decision] : ''}
+      <ConfirmDialog open={Boolean(act)} onClose={() => setAct(null)} title={act ? (act.prohibited ? 'Take down for prohibited content?' : { approve: 'Approve this posting?', return: 'Return for changes?', close: 'Take down this posting?' }[act.decision]) : ''}
+        message={act?.prohibited ? 'The company gets a formal warning. A second warning flags the company for review. Open applications are closed.' : act?.decision === 'close' ? 'Open applications are closed and the students told.' : undefined}
         confirmLabel={act ? { approve: 'Approve', return: 'Return', close: 'Take down' }[act.decision] : ''} tone={act?.decision === 'approve' ? 'success' : act?.decision === 'close' ? 'danger' : 'primary'}
         requireReason={act?.decision !== 'approve'} reasonLabel="Comment for the company"
-        onConfirm={async (reason) => { const r = await api.post(`/admin/postings/${act.p.id}/review`, { decision: act.decision, reason }); setView(null); state.reload(); return r }} />
+        onConfirm={async (reason) => { const r = await api.post(`/admin/postings/${act.p.id}/review`, { decision: act.decision, reason, prohibited: !!act.prohibited }); setView(null); state.reload(); return r }} />
     </>
   )
 }

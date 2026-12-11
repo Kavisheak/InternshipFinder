@@ -13,7 +13,16 @@ class Router
     public function add(string $method, string $pattern, callable $handler, $roles = '*'): void
     {
         $regex = '#^' . preg_replace('#\{(\w+)\}#', '(?P<$1>[^/]+)', rtrim($pattern, '/')) . '/?$#';
-        $this->routes[] = [strtoupper($method), $regex, $handler, $roles];
+        $this->routes[] = [strtoupper($method), $regex, $handler, $roles, $pattern, self::$group];
+    }
+
+    /** Current route file, recorded for the generated API documentation. */
+    public static string $group = '';
+
+    /** [method, path, roles, group] for every route (API docs and the access test). */
+    public function list(): array
+    {
+        return array_map(fn($r) => ['method' => $r[0], 'path' => $r[4], 'roles' => $r[3], 'group' => $r[5]], $this->routes);
     }
 
     public function get(string $p, callable $h, $roles = '*'): void { $this->add('GET', $p, $h, $roles); }

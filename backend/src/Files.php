@@ -102,7 +102,7 @@ class Files
         $inline = str_starts_with($file['mime'], 'image/') || $file['mime'] === 'application/pdf';
         header('Content-Type: ' . $file['mime']);
         header('Content-Length: ' . filesize($path));
-        header('Content-Disposition: ' . ($inline ? 'inline' : 'attachment') . '; filename="' . str_replace('"', '', $file['original_name']) . '"');
+        header('Content-Disposition: ' . ($inline ? 'inline' : 'attachment') . '; filename="' . preg_replace('/[^\w .()-]+/u', '_', $file['original_name']) . '"');
         header('Cache-Control: private, max-age=300');
         readfile($path);
     }

@@ -10,6 +10,7 @@ class Settings
         'student_registration_open' => ['1', 'bool', 'Allow student self-registration'],
         'company_registration_open' => ['1', 'bool', 'Allow company self-registration'],
         'require_email_verification' => ['0', 'bool', 'Require email verification before login'],
+        'student_email_domains' => ['', 'text', 'Institution email domains (comma separated). Other student emails wait for admin approval. Empty = allow all'],
         'moderate_postings' => ['0', 'bool', 'Postings need admin approval before publishing'],
         'max_active_applications' => ['10', 'int', 'Max active applications per student'],
         'offer_acceptance_days' => ['7', 'int', 'Default offer acceptance window (days)'],
@@ -17,6 +18,9 @@ class Settings
         'max_failed_logins' => ['5', 'int', 'Failed logins before lockout'],
         'lockout_minutes' => ['15', 'int', 'Lockout duration (minutes)'],
         'default_mentor_capacity' => ['3', 'int', 'Default max interns per mentor'],
+        'allocation_escalate_days' => ['5', 'int', 'Alert HR and the admin when no mentor is assigned after (days)'],
+        'stale_application_days' => ['14', 'int', 'Remind the company about unopened applications after (days); the admin is alerted 7 days later'],
+        'timezone' => ['Asia/Colombo', 'text', 'Local time zone for reminders (e.g. Asia/Colombo)'],
         'min_attendance_percent' => ['80', 'int', 'Minimum attendance for completion (%)'],
         'max_cv_mb' => ['5', 'int', 'Max CV / document size (MB)'],
         'max_image_mb' => ['2', 'int', 'Max image size (MB)'],
@@ -24,7 +28,9 @@ class Settings
         'late_after' => ['09:15', 'time', 'Check-in after this time counts as Late'],
         'work_hours_per_day' => ['8', 'int', 'Working hours per day (task planning warning)'],
         'min_log_percent' => ['80', 'int', 'Minimum daily-log submission rate for completion (%)'],
-        'log_grace_days' => ['2', 'int', 'Days a daily log may still be submitted late'],
+        'log_grace_days' => ['3', 'int', 'Days a daily log may still be submitted late (then it is Missed)'],
+        'log_reminder_time' => ['20:00', 'time', 'Evening reminder if today\'s daily log is missing'],
+        'review_reminder_hours' => ['48', 'int', 'Remind the mentor about unreviewed logs and tasks after (hours)'],
         'log_auto_approve_days' => ['7', 'int', 'Unreviewed logs auto-approve after (days)'],
         'leave_days_per_4_weeks' => ['1', 'int', 'Leave allowance (days per 4 weeks of internship)'],
         'mentor_leave_limit_days' => ['2', 'int', 'Mentor can approve leave up to (days); more goes to HR'],
@@ -36,6 +42,7 @@ class Settings
         // ---- disputes and announcements (Phase 3)
         'dispute_window_days' => ['7', 'int', 'Days an intern has to dispute an evaluation or termination'],
         'dispute_response_days' => ['5', 'int', 'Working days HR has to respond before a dispute escalates to the admin'],
+        'termination_review_days' => ['3', 'int', 'Working days the admin has to review a termination'],
     ];
 
     private static ?array $cache = null;

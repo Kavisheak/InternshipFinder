@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 use App\{Audit, Auth, Db, Domain, Http, Mailer, Notify, Router, Settings};
-use function App\{fail, now, str};
+use function App\{client_ip, fail, now, str};
 
 /** @var Router $router */
 
@@ -56,6 +56,7 @@ $router->get('/auth/me', function () use ($me) {
 $router->post('/auth/register', function () use ($me, $sendVerification) {
     $in = Http::input();
     $role = $in['role'] ?? '';
+    \App\RateLimit::hit('register:' . client_ip(), 10, 3600);
     if (!in_array($role, ['student', 'company'], true)) fail('Choose whether you are a student or a company.');
     if ($role === 'student' && !Settings::bool('student_registration_open')) fail('Student registration is currently closed.', 403);
     if ($role === 'company' && !Settings::bool('company_registration_open')) fail('Company registration is currently closed.', 403);
@@ -77,10 +78,13 @@ $router->post('/auth/register', function () use ($me, $sendVerification) {
     }
 
     $requireVerify = Settings::bool('require_email_verification');
-    $uid = Db::tx(function () use ($email, $password, $role, $name, $companyName, $regNo, $in, $requireVerify) {
+    // Spec A: a student email outside the institution domains waits for admin approval.
+    $domains = array_filter(array_map(fn($d) => strtolower(trim($d, " \t@")), explode(',', (string)Settings::get('student_email_domains'))));
+    $pending = $role === 'student' && $domains && !array_filter($domains, fn($d) => str_ends_with($email, '@' . $d) || str_ends_with($email, '.' . $d));
+    $uid = Db::tx(function () use ($email, $password, $role, $name, $companyName, $regNo, $in, $requireVerify, $pending) {
         $uid = Db::insert('users', [
             'email' => $email, 'password_hash' => password_hash($password, PASSWORD_DEFAULT), 'role' => $role, 'name' => $name,
-            'status' => 'active', 'created_at' => now(), 'email_verified_at' => $requireVerify ? null : now(),
+            'status' => $pending ? 'pending' : 'active', 'created_at' => now(), 'email_verified_at' => $requireVerify ? null : now(),
         ]);
         if ($role === 'student') {
             $parts = preg_split('/\s+/', $name, 2);
@@ -95,7 +99,12 @@ $router->post('/auth/register', function () use ($me, $sendVerification) {
         }
         return $uid;
     });
-    Audit::log('register', 'user', $uid, null, ['role' => $role, 'email' => $email], ['id' => $uid, 'role' => $role]);
+    Audit::log('register', 'user', $uid, null, ['role' => $role, 'email' => $email, 'pending' => $pending], ['id' => $uid, 'role' => $role]);
+    if ($pending) {
+        Notify::role('admin', 'user', "Student waiting for approval: $name", "$email is not an institution email address.", '/admin/users?status=pending');
+        if ($requireVerify) $sendVerification($uid, $email, $name);
+        return ['user' => null, 'pending' => true, 'message' => 'Account created. Your email is not an institution address, so an administrator will review your account. We will email you when it is approved.'];
+    }
 
     if ($requireVerify) {
         $sendVerification($uid, $email, $name);
@@ -110,6 +119,8 @@ $router->post('/auth/login', function () use ($me) {
     $email = strtolower(trim((string)($in['email'] ?? '')));
     $password = (string)($in['password'] ?? '');
     if ($email === '' || $password === '') fail('Enter your email and password.');
+    // Per-IP limit on top of the per-account lockout (stops guessing across many accounts).
+    \App\RateLimit::hit('login:' . client_ip(), 30, 900, 'Too many sign-in attempts from your network. Wait 15 minutes and try again.');
 
     $u = Db::one("SELECT * FROM users WHERE email = ? AND deleted_at IS NULL", [$email]);
     $generic = 'Incorrect email or password.';
@@ -132,6 +143,7 @@ $router->post('/auth/login', function () use ($me) {
         Db::update('users', $data, 'id = ?', [$u['id']]);
         fail($generic, 401);
     }
+    if ($u['status'] === 'pending') fail('Your account is waiting for administrator approval. We will email you when it is approved.', 403);
     if ($u['status'] !== 'active') fail('This account has been disabled. Please contact support.', 403);
     if (!$u['email_verified_at'] && Settings::bool('require_email_verification')) {
         fail('Please verify your email address first. Check your inbox for the link.', 403, ['code' => 'unverified']);
@@ -149,6 +161,7 @@ $router->post('/auth/logout', function () {
 }, null);
 
 $router->post('/auth/forgot', function () {
+    \App\RateLimit::hit('forgot:' . client_ip(), 5, 900);
     $email = strtolower(trim((string)(Http::input()['email'] ?? '')));
     $u = $email ? Db::one("SELECT id, name, email FROM users WHERE email = ? AND deleted_at IS NULL AND status = 'active'", [$email]) : null;
     if ($u) {

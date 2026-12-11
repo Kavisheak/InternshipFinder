@@ -20,3 +20,4 @@ dist-ssr/
 !.vscode/extensions.json
 .idea
 .DS_Store
+backend/tests/server.log

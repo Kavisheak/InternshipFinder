@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Building2, ExternalLink, FileText } from 'lucide-react'
 import { api, fileUrl, useApi } from '../../lib/api'
 import { fmtDate } from '../../lib/format'
-import { Button, ConfirmDialog, DefinitionList, EmptyState, Loadable, Modal, PageHeader, StatusBadge, Tabs } from '../../components/ui'
+import { Badge, Button, ConfirmDialog, DefinitionList, EmptyState, Loadable, Modal, PageHeader, StatusBadge, Tabs } from '../../components/ui'
 import DataTable from '../../components/DataTable'
 
 const ACTIONS = {
@@ -40,6 +40,7 @@ export default function Companies() {
                   { key: 'registration_no', header: 'Reg. no.' },
                   { key: 'owner_email', header: 'HR contact', render: (c) => <div><p>{c.owner_name}</p><p className="text-xs text-slate-500">{c.owner_email}</p></div> },
                   { key: 'live_postings', header: 'Live postings' },
+                  { key: 'warnings', header: 'Warnings', render: (c) => (c.warnings ? <Badge tone={c.warnings >= 2 ? 'red' : 'amber'}>{c.warnings >= 2 ? `Flagged · ${c.warnings}` : c.warnings}</Badge> : '—') },
                   { key: 'created_at', header: 'Registered', render: (c) => fmtDate(c.created_at) },
                   { key: 'status', header: 'Status', render: (c) => <StatusBadge status={c.status} /> },
                 ]} />

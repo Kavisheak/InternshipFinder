@@ -28,7 +28,7 @@ export default function Register() {
     try {
       const d = await register({ role, ...form })
       if (d.user) navigate(homeFor(d.user) + (role === 'student' ? '/profile' : '/profile'), { replace: true })
-      else setDone(d.message)
+      else setDone({ message: d.message, pending: d.pending })
     } catch (err) {
       setError(err.message)
     } finally {
@@ -36,7 +36,7 @@ export default function Register() {
     }
   }
 
-  if (done) return <AuthLayout title="Check your inbox" subtitle={done} footer={<Link to="/login" className="link">Back to sign in</Link>} />
+  if (done) return <AuthLayout title={done.pending ? 'Waiting for approval' : 'Check your inbox'} subtitle={done.message} footer={<Link to="/login" className="link">Back to sign in</Link>} />
 
   return (
     <AuthLayout title="Create your account" subtitle="It takes less than a minute." footer={<>Already have an account? <Link to="/login" className="link">Sign in</Link></>}>

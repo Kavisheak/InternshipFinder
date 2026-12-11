@@ -41,7 +41,10 @@ export default function PostingForm() {
     setBusy(andPublish ? 'publish' : 'save')
     let pid = id
     try {
-      if (id) await api.put(`/company/postings/${id}`, f)
+      if (id) {
+        await api.put(`/company/postings/${id}`, { ...f, _version: existing.data?.posting.version })
+        existing.reload()
+      }
       else pid = (await api.post('/company/postings', f)).id
       if (andPublish) {
         const r = await api.post(`/company/postings/${pid}/action`, { action: 'submit' })

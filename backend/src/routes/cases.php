@@ -325,6 +325,8 @@ $router->post('/cases/{id}/resolve', function ($p) use ($caseLoad, $casePerms, $
             $e = Db::one("SELECT * FROM evaluations WHERE id = ?", [$c['evaluation_id']]);
             $st = Db::value("SELECT status FROM internships WHERE id = ?", [$c['internship_id']]);
             if (!in_array($st, ['active', 'extended', 'on_hold', 'pending_completion'], true)) fail('The evaluation can only be reopened before the internship is completed.', 409);
+            // Spec H: an evaluation can be reopened after a dispute only once.
+            if (Db::value("SELECT 1 FROM evaluation_history WHERE evaluation_id = ? AND note LIKE 'Reopened after dispute%'", [$c['evaluation_id']])) fail('This evaluation was already reopened once after a dispute. Record the decision without reopening it.', 409);
             if ($e && $e['status'] === 'approved') {
                 Db::update('evaluations', ['status' => 'returned', 'hr_comment' => "Reopened after dispute #{$c['id']}: $decision", 'approved_at' => null, 'approved_by' => null, 'updated_at' => now()], 'id = ?', [$e['id']]);
                 Db::insert('evaluation_history', ['evaluation_id' => $e['id'], 'status' => 'returned', 'snapshot' => json_encode(['scores' => json_list($e['scores']), 'average' => $e['average']]),

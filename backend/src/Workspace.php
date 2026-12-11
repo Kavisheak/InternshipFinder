@@ -77,7 +77,7 @@ class Workspace
             }
         }
         if (!$viewer) {
-            Audit::log('access_denied', 'internship', $id);
+            Audit::log('access_denied', 'internship', $id, null, ['path' => Router::path()]);
             fail('Internship not found.', 404);
         }
         $i['viewer'] = $viewer;
@@ -188,7 +188,10 @@ class Workspace
             $absentRun = $s === 'absent' ? $absentRun + 1 : 0;
             $maxRun = max($maxRun, $absentRun);
         }
-        $attendancePct = $reqCount > 0 ? round(min(100, $attended / $reqCount * 100), 1) : 100.0;
+        // Days completed in an interrupted earlier placement count as attended (spec G: hours carry over).
+        $carried = (float)($i['carried_days'] ?? 0);
+        $attendedOwn = $attended;
+        $attendancePct = ($reqCount + $carried) > 0 ? round(min(100, ($attended + $carried) / ($reqCount + $carried) * 100), 1) : 100.0;
 
         $logs = [];
         foreach (Db::all("SELECT log_date, status FROM daily_logs WHERE internship_id = ?", [$id]) as $l) $logs[$l['log_date']] = $l['status'];
@@ -222,6 +225,7 @@ class Workspace
             if ($overdue >= 3) $reasons[] = "$overdue overdue tasks";
             if ($missing7 >= 2) $reasons[] = "$missing7 missing logs in the last 7 days";
             if ($maxRun >= 3) $reasons[] = "$maxRun consecutive absences";
+            if (empty($i['start_confirmed_at']) && (int)($i['start_notice'] ?? 0) >= 2) $reasons[] = 'Start not confirmed by the intern';
             if ($reasons) $risk = 'red';
             elseif ($attendancePct < $min + 10 || $overdue > 0 || $missing7 > 0) {
                 $risk = 'amber';
@@ -238,6 +242,8 @@ class Workspace
             'working_days_elapsed' => $elapsedAll,
             'working_days_remaining' => max(0, count($all) - $elapsedAll),
             'required_days' => $reqCount,
+            'attended_days' => $attendedOwn + $carried,
+            'carried_days' => $carried,
             'progress_percent' => $progress,
             'attendance_percent' => $attendancePct,
             'min_attendance_percent' => Settings::int('min_attendance_percent'),

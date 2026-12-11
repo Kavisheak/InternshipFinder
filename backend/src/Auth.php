@@ -17,10 +17,14 @@ class Auth
 
         $u = Db::one("SELECT id, email, role, status, name, password_changed_at, email_verified_at FROM users WHERE id = ? AND deleted_at IS NULL", [$id]);
         $loginAt = $_SESSION['login_at'] ?? 0;
-        if (!$u || $u['status'] !== 'active' || ($u['password_changed_at'] && strtotime($u['password_changed_at'] . ' UTC') > $loginAt)) {
+        // Idle timeout (spec J: session expires; the app sends the user to sign in and keeps drafts locally).
+        $idle = (int)env('SESSION_IDLE_MINUTES', '120') * 60;
+        $seen = $_SESSION['seen'] ?? $loginAt;
+        if (!$u || $u['status'] !== 'active' || ($u['password_changed_at'] && strtotime($u['password_changed_at'] . ' UTC') > $loginAt) || ($idle > 0 && time() - $seen > $idle)) {
             self::logout();
             return null;
         }
+        $_SESSION['seen'] = time();
         if ($u['role'] === 'company') {
             $c = Db::one("SELECT id, status FROM companies WHERE owner_user_id = ?", [$id]);
             $u['company_id'] = $c ? (int)$c['id'] : null;
@@ -53,6 +57,7 @@ class Auth
         session_regenerate_id(true);
         $_SESSION['uid'] = (int)$user['id'];
         $_SESSION['login_at'] = time();
+        $_SESSION['seen'] = time();
         self::$user = false;
     }
 

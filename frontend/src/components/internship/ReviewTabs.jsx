@@ -160,7 +160,7 @@ function EvalModal({ ctx, criteria, prefill, onClose, onDone }) {
   if (ctx && key !== ctx.type + (e?.id || '')) { setKey(ctx.type + (e?.id || '')); setF(init()) }
   const ro = ctx?.readOnly
   const setS = (idx, k, v) => setF({ ...f, scores: f.scores.map((s, j) => (j === idx ? { ...s, [k]: v } : s)) })
-  const save = (submit) => run(() => api.put(`/internships/${i.id}/evaluations/${ctx.type}`, { ...f, submit })).then((r) => { if (r) { onDone(); onClose() } })
+  const save = (submit) => run(() => api.put(`/internships/${i.id}/evaluations/${ctx.type}`, { ...f, submit, _version: e?.version })).then((r) => { if (r) { onDone(); onClose() } })
   return (
     <Modal open={!!ctx} onClose={onClose} size="xl" title={ctx && EVAL_LABEL[ctx.type]} subtitle={ro ? 'Read only' : 'Score each criterion from 1 (poor) to 5 (excellent).'}
       footer={!ro && <><Button variant="secondary" loading={busy} onClick={() => save(false)}>Save draft</Button><Button loading={busy} onClick={() => save(true)}>Submit</Button></>}>

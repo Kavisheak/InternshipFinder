@@ -81,7 +81,7 @@ export function ReportTab() {
 // ====================================================================== requests
 
 const REQ_TYPES = {
-  student: [['extension', 'Extend my internship'], ['resignation', 'Resign'], ['attendance_correction', 'Correct my attendance'], ['document', 'Request a document']],
+  student: [['extension', 'Extend my internship'], ['resignation', 'Resign'], ['attendance_correction', 'Correct my attendance'], ['document', 'Request a document'], ['cancellation', 'Cancel before the start']],
   mentor: [['recommend_completion', 'Recommend completion'], ['recommend_extension', 'Recommend extension'], ['recommend_termination', 'Recommend termination']],
 }
 const DOCS = { stipend_letter: 'Stipend letter', reference_letter: 'Reference letter', experience_letter: 'Experience letter' }
@@ -93,11 +93,14 @@ export function RequestsTab() {
   const [decide, setDecide] = useState(null)
   const [busy, run] = useAction()
   const after = () => { state.reload(); reloadWs() }
-  const types = REQ_TYPES[i.viewer]
+  // Which requests make sense at this stage (the server checks the same rules).
+  const beforeStart = ['awaiting_mentor', 'onboarding'].includes(i.status)
+  const stageOk = (k) => (k === 'cancellation' ? beforeStart : k === 'document' ? i.status !== 'awaiting_mentor' : ['active', 'extended', 'on_hold', 'pending_completion'].includes(i.status))
+  const types = REQ_TYPES[i.viewer]?.filter(([k]) => stageOk(k))
   return (
     <Loadable state={state}>
       {({ requests }) => (
-        <Card padded={false} title={i.viewer === 'mentor' ? 'Requests & recommendations' : 'Requests'} actions={types && <Button icon={Plus} onClick={() => setOpen(true)}>New request</Button>}>
+        <Card padded={false} title={i.viewer === 'mentor' ? 'Requests & recommendations' : 'Requests'} actions={types?.length > 0 && <Button icon={Plus} onClick={() => setOpen(true)}>New request</Button>}>
           {requests.length === 0 ? <EmptyState icon={Inbox} title="No requests" /> : (
             <ul className="divide-y divide-slate-100">
               {requests.map((r) => (
@@ -119,7 +122,7 @@ export function RequestsTab() {
               ))}
             </ul>
           )}
-          {types && <RequestModal open={open} onClose={() => setOpen(false)} types={types} onDone={after} />}
+          {types?.length > 0 && <RequestModal open={open} onClose={() => setOpen(false)} types={types} onDone={after} />}
           <ConfirmDialog open={!!decide} onClose={() => setDecide(null)} title={decide && `${decide.d === 'approve' ? 'Approve' : 'Reject'}: ${decide.r.label}`}
             message={decide?.d === 'approve' && ['extension', 'recommend_extension', 'resignation', 'recommend_termination'].includes(decide.r.type) ? 'This changes the internship status straight away.' : undefined}
             confirmLabel={decide?.d === 'approve' ? 'Approve' : 'Reject'} tone={decide?.d === 'reject' ? 'danger' : 'primary'} reason requireReason={decide?.d === 'reject'}
@@ -148,6 +151,7 @@ function RequestModal({ open, onClose, types, onDone }) {
         {f.type === 'document' && <Select label="Document" value={f.document_type} onChange={set('document_type')}>{Object.entries(DOCS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select>}
         <Textarea label="Reason" required rows={3} value={f.reason} onChange={set('reason')} />
         {f.type === 'resignation' && <Alert tone="amber" title="Resigning ends your internship">If HR approves, you will receive a participation letter instead of a completion certificate.</Alert>}
+        {f.type === 'cancellation' && <Alert tone="amber" title="Cancelling gives up this placement">The InternFinder admin decides. If approved, the placement is cancelled and the seat goes to another student.</Alert>}
       </div>
     </Modal>
   )
@@ -162,7 +166,10 @@ const ACTIONS = {
   end_early: { label: 'End early', from: ['active', 'extended'], reason: true },
   complete: { label: 'Approve completion', from: ['pending_completion'] },
   incomplete: { label: 'Mark incomplete', from: ['pending_completion'], reason: true, danger: true },
-  terminate: { label: 'Terminate', from: ['onboarding', 'active', 'on_hold', 'extended', 'pending_completion'], reason: true, danger: true },
+  terminate: { label: 'Terminate', from: ['active', 'on_hold', 'extended', 'pending_completion'], reason: true, danger: true },
+  change_start: { label: 'Change start date', from: ['awaiting_mentor', 'onboarding'], reason: true, startDate: true },
+  cancel: { label: 'Cancel placement', from: ['awaiting_mentor', 'onboarding'], reason: true, danger: true, admin: true },
+  interrupt: { label: 'Interrupt (company closed)', from: ['active', 'on_hold', 'extended'], reason: true, danger: true, admin: true },
 }
 
 export function CompletionTab({ go }) {
@@ -196,7 +203,7 @@ export function CompletionTab({ go }) {
       {hr && (
         <Card title="HR actions" subtitle="Each action is recorded in the history and the audit log.">
           <div className="flex flex-wrap gap-2">
-            {Object.entries(ACTIONS).filter(([, a]) => a.from.includes(i.status)).map(([k, a]) => (
+            {Object.entries(ACTIONS).filter(([, a]) => a.from.includes(i.status) && (!a.admin || i.viewer === 'admin')).map(([k, a]) => (
               <Button key={k} variant={a.danger ? 'danger-soft' : k === 'complete' ? 'success' : 'secondary'} onClick={() => setAct(k)}>{a.label}</Button>
             ))}
             {['completed', 'incomplete', 'resigned', 'terminated', 'certified'].includes(i.status) && <Button icon={Award} onClick={() => go('certificate')}>Certificate</Button>}
@@ -213,14 +220,15 @@ function ActionModal({ action, onClose, onDone }) {
   const { i } = useWs()
   const [reason, setReason] = useState('')
   const [endDate, setEndDate] = useState('')
+  const [startDate, setStartDate] = useState('')
   const [busy, run] = useAction()
   const [needOverride, setNeedOverride] = useState(false)
-  useEffect(() => { setReason(''); setEndDate(''); setNeedOverride(false) }, [action])
+  useEffect(() => { setReason(''); setEndDate(''); setStartDate(''); setNeedOverride(false) }, [action])
   const a = ACTIONS[action]
   const submit = () =>
     run(async () => {
       try {
-        return await api.post(`/internships/${i.id}/action`, { action, reason, end_date: endDate })
+        return await api.post(`/internships/${i.id}/action`, { action, reason, end_date: endDate, start_date: startDate })
       } catch (e) {
         if (e.data?.code === 'checklist') setNeedOverride(true)
         throw e
@@ -234,6 +242,9 @@ function ActionModal({ action, onClose, onDone }) {
           {action === 'complete' && !i.checklist?.all_met && <Alert tone="amber" title="Not every requirement is met">You can still approve completion with an override reason, which is recorded in the audit log.</Alert>}
           {action === 'resume' && <p className="text-sm text-slate-600">The end date moves forward by the number of days the internship was on hold.</p>}
           {a.date && <Input type="date" label="New end date" required min={i.end_date} value={endDate} onChange={(e) => setEndDate(e.target.value)} />}
+          {a.startDate && <Input type="date" label="New start date" required min={todayStr()} value={startDate} onChange={(e) => setStartDate(e.target.value)} hint="The end date and any planned tasks move by the same number of days. The intern is asked to acknowledge." />}
+          {action === 'terminate' && i.viewer === 'company' && <p className="text-sm text-slate-600">The InternFinder admin reviews every termination within 3 working days.</p>}
+          {action === 'interrupt' && <p className="text-sm text-slate-600">Use this when the company has shut down or stopped responding. The days the intern completed are kept, so you can place them with another company and carry the days over.</p>}
           {(a.reason || action === 'resume' || (action === 'complete' && (!i.checklist?.all_met || needOverride))) && (
             <Textarea label={action === 'complete' ? 'Override reason' : 'Reason'} required={a.reason || action === 'complete'} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} />
           )}

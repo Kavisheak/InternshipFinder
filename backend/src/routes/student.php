@@ -259,7 +259,9 @@ $router->get('/student/applications', function () use ($interviewRow, $offerRow)
             'status' => $a['status'], 'rejection_reason' => $a['rejection_reason'], 'cover_letter' => $a['cover_letter'],
             'answers' => json_list($a['answers']), 'applied_at' => iso($a['created_at']),
             // Withdrawal is allowed until an offer is issued; after that the student declines instead.
-            'can_withdraw' => in_array($a['status'], array_diff(Workflow::OPEN_APPLICATION, ['offer_issued']), true),
+            // Spec B: after a material change to the posting the student may withdraw freely, even with an offer.
+            'can_withdraw' => in_array($a['status'], array_diff(Workflow::OPEN_APPLICATION, ['offer_issued']), true) || ($a['status'] === 'offer_issued' && (int)$a['free_withdrawal']),
+            'posting_changed' => (bool)(int)$a['free_withdrawal'],
             'history' => array_map(fn($h) => ['from' => $h['from_status'], 'to' => $h['to_status'], 'reason' => $h['reason'], 'at' => iso($h['created_at'])], $hist),
             'interview' => $iv ? $interviewRow($iv) : null,
             'offer' => $of ? $offerRow($of) : null,
@@ -270,9 +272,15 @@ $router->get('/student/applications', function () use ($interviewRow, $offerRow)
 
 $router->post('/student/applications/{id}/withdraw', function ($p) use ($ownApplication) {
     $a = $ownApplication((int)$p['id']);
-    if ($a['status'] === 'offer_issued') fail('You have an offer for this application. Decline the offer instead.', 409);
+    if ($a['status'] === 'offer_issued' && !(int)$a['free_withdrawal']) fail('You have an offer for this application. Decline the offer instead.', 409);
     $reason = str(Http::input(), 'reason', 1000);
     Db::tx(function () use ($a, $reason) {
+        if ($a['status'] === 'offer_issued') {
+            Db::exec("UPDATE offers SET status = 'declined', updated_at = ? WHERE application_id = ? AND status = 'issued'", [now(), $a['id']]);
+            Workflow::application((int)$a['id'], 'offer_declined', 'Withdrawn after the posting changed');
+            Workflow::syncFilled((int)$a['posting_id']);
+            return;
+        }
         Workflow::application((int)$a['id'], 'withdrawn', $reason ?: 'Withdrawn by student');
         Db::exec("UPDATE interviews SET status = 'cancelled', cancel_reason = 'Application withdrawn', updated_at = ? WHERE application_id = ? AND status = 'scheduled'", [now(), $a['id']]);
     });

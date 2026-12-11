@@ -13,6 +13,7 @@ class Http
             http_response_code($status);
             header('Content-Type: application/json; charset=utf-8');
             header('Cache-Control: no-store');
+            header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'");
         }
         echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
@@ -31,6 +32,19 @@ class Http
             self::$body = $_POST;
         }
         return self::$body;
+    }
+
+    /**
+     * Optimistic locking (spec J): forms send back the `_version` (the record's updated_at) they loaded.
+     * If someone saved the record in between, the later save is refused and the user is told to refresh.
+     */
+    public static function checkVersion(?string $currentUtc): void
+    {
+        $sent = self::input()['_version'] ?? null;
+        if ($sent === null || $sent === '' || $currentUtc === null) return;
+        if ((string)$sent !== iso($currentUtc)) {
+            fail('Someone else changed this record after you opened it. Refresh the page to see the latest version, then make your change again.', 409, ['code' => 'stale']);
+        }
     }
 
     public static function query(string $key, $default = null)

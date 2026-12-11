@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, CheckCheck, ClipboardList, ExternalLink, FileText, Flag, Pencil, Play, Plus, Send, Trash2, X } from 'lucide-react'
-import { api, fileUrl, useApi } from '../../lib/api'
+import { api, drafts, fileUrl, useApi } from '../../lib/api'
 import { fmtDate, fmtDateTime, todayStr } from '../../lib/format'
 import { Alert, Badge, Button, Card, Checkbox, ConfirmDialog, EmptyState, Input, Loadable, Modal, Select, Tabs, Textarea, Timeline, cx, useAction } from '../ui'
 import { CATEGORY, PRIORITY_TONE, Stars, WsBadge, toForm, useWs, wsLabel } from './shared'
@@ -26,7 +26,7 @@ export function TaskFormModal({ open, onClose, onDone, interns, task, defaults }
   const save = () =>
     run(async () => {
       const body = { ...f, links: f.links, mandatory: f.mandatory ? 1 : 0 }
-      const r = editing ? await api.put(`/tasks/${task.id}`, body) : await api.post('/mentor/tasks', { ...body, internship_ids: ids })
+      const r = editing ? await api.put(`/tasks/${task.id}`, { ...body, _version: task.version }) : await api.post('/mentor/tasks', { ...body, internship_ids: ids })
       return r
     }).then((r) => {
       if (!r) return
@@ -260,16 +260,19 @@ function LogModal({ day, onClose, onDone }) {
   useEffect(() => {
     if (!state.data) return
     const l = state.data.log
+    const draft = day?.can_edit && drafts.get(`log:${i.id}:${day.date}`)
+    if (draft) { setF(draft); setComment(''); return }
     setF({
       entries: l?.entries?.length ? l.entries : tasks.slice(0, 3).map((t) => ({ task_id: t.id, description: '', hours: '' })).concat(tasks.length ? [] : [{ task_id: null, description: '', hours: '' }]),
       summary: l?.summary || '', blockers: l?.blockers || '', learnings: l?.learnings || '', plan_tomorrow: l?.plan_tomorrow || '',
     })
     setComment('')
-  }, [state.data, tasks])
+  }, [state.data, tasks]) // eslint-disable-line react-hooks/exhaustive-deps
   const editable = day?.can_edit
+  useEffect(() => { if (f && editable) drafts.set(`log:${i.id}:${day.date}`, f) }, [f, editable, i.id, day?.date])
   const total = (f?.entries || []).reduce((s, e) => s + (Number(e.hours) || 0), 0)
   const setE = (idx, k, v) => setF({ ...f, entries: f.entries.map((e, j) => (j === idx ? { ...e, [k]: v } : e)) })
-  const save = (submit) => run(() => api.put(`/internships/${i.id}/logs/${day.date}`, { ...f, submit })).then((r) => { if (r) { onDone(); onClose() } })
+  const save = (submit) => run(() => api.put(`/internships/${i.id}/logs/${day.date}`, { ...f, submit })).then((r) => { if (r) { drafts.clear(`log:${i.id}:${day.date}`); onDone(); onClose() } })
   const review = (decision) => run(() => api.post(`/logs/${log.id}/review`, { decision, comment })).then((r) => { if (r) { onDone(); onClose() } })
   return (
     <Modal open={!!day} onClose={onClose} size="lg" title={day && `Daily log · ${fmtDate(day.date)}`} subtitle={log && wsLabel(log.status)}

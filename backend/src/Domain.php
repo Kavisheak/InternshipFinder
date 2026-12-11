@@ -79,7 +79,7 @@ class Domain
     public static function postingRow(array $p): array
     {
         return [
-            'id' => (int)$p['id'],
+            'id' => (int)$p['id'], 'version' => iso($p['updated_at'] ?? $p['created_at'] ?? null),
             'title' => $p['title'],
             'company_id' => (int)$p['company_id'],
             'company_name' => $p['company_name'] ?? null,
@@ -152,6 +152,11 @@ class Domain
         }
         usort($out, fn($a, $b) => $b['score'] <=> $a['score']);
         return $out;
+    }
+
+    public static function companyName(int $companyId): string
+    {
+        return (string)(Db::value("SELECT name FROM companies WHERE id = ?", [$companyId]) ?? 'Company');
     }
 
     public static function studentName(int $userId): string

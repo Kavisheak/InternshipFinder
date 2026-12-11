@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, Bookmark, BookmarkCheck, Building2, CalendarDays, CheckCircle2, Clock, Flag, Globe, GraduationCap, Lock, MapPin, Users, Wallet } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { api, useApi } from '../../lib/api'
+import { api, drafts, useApi } from '../../lib/api'
 import { daysUntil, fmtDate, money, MODE_LABEL } from '../../lib/format'
 import { Alert, Button, Card, CompanyLogo, DefinitionList, Loadable, Modal, StatusBadge, Textarea, cx } from '../../components/ui'
 import { DeadlineBadge, SkillChips } from '../../components/PostingCard'
@@ -10,8 +10,11 @@ import { ReportProblemModal } from '../../components/comm/cases'
 import { POSTING_REPORT_CATEGORIES } from '../../components/comm/caseMeta'
 
 function ApplyModal({ open, onClose, posting, hasProfileCv, onDone }) {
-  const [cover, setCover] = useState('')
-  const [answers, setAnswers] = useState(() => posting.screening_questions.map(() => ''))
+  const draftKey = `apply:${posting.id}`
+  const [cover, setCoverRaw] = useState(() => drafts.get(draftKey)?.cover || '')
+  const [answers, setAnswersRaw] = useState(() => drafts.get(draftKey)?.answers || posting.screening_questions.map(() => ''))
+  const setCover = (v) => { setCoverRaw(v); drafts.set(draftKey, { cover: v, answers }) }
+  const setAnswers = (v) => { setAnswersRaw(v); drafts.set(draftKey, { cover, answers: v }) }
   const [file, setFile] = useState(null)
   const [busy, setBusy] = useState(false)
   const submit = async (e) => {
@@ -29,6 +32,7 @@ function ApplyModal({ open, onClose, posting, hasProfileCv, onDone }) {
       } else {
         r = await api.post(`/student/postings/${posting.id}/apply`, { cover_letter: cover, answers })
       }
+      drafts.clear(draftKey)
       toast.success(r.message)
       onDone()
     } catch (err) {

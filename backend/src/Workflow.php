@@ -148,6 +148,27 @@ class Workflow
         return $p;
     }
 
+    /**
+     * Spec B: when a live posting is closed or taken down, every open application (not yet offered) becomes
+     * Auto-closed and the student is told. Issued offers stay valid; accepted offers need the admin.
+     * Call inside a transaction; notifications are queued after commit by Notify.
+     */
+    public static function closeApplications(int $postingId, string $why): int
+    {
+        $p = Db::one("SELECT id, title, company_id FROM postings WHERE id = ?", [$postingId]);
+        $open = array_diff(self::OPEN_APPLICATION, ['offer_issued']);
+        $in = implode(',', array_fill(0, count($open), '?'));
+        $rows = Db::all("SELECT id, student_id FROM applications WHERE posting_id = ? AND status IN ($in)", array_merge([$postingId], array_values($open)));
+        foreach ($rows as $a) {
+            self::application((int)$a['id'], 'auto_closed', $why);
+            Db::exec("UPDATE interviews SET status = 'cancelled', cancel_reason = 'Posting closed', updated_at = ? WHERE application_id = ? AND status = 'scheduled'", [now(), $a['id']]);
+            Notify::user((int)$a['student_id'], 'application', "Application closed: {$p['title']}", "$why Your application was closed automatically.", '/student/applications');
+        }
+        $accepted = (int)Db::value("SELECT COUNT(*) FROM applications WHERE posting_id = ? AND status = 'offer_accepted'", [$postingId]);
+        if ($accepted) Notify::role('admin', 'posting', "Closed posting has accepted offers: {$p['title']}", "$accepted student(s) already accepted an offer. Check their placements continue.", '/admin/internships');
+        return count($rows);
+    }
+
     /** Seats used on a posting: offers out + accepted. */
     public static function seatsTaken(int $postingId): array
     {

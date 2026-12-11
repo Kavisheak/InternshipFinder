@@ -3,6 +3,9 @@ declare(strict_types=1);
 
 namespace App;
 
+use DateTime;
+use DateTimeZone;
+
 /**
  * Time-based transitions (posting expiry, offer expiry, internship start).
  * Runs at most once a minute, piggy-backing on API requests, so no cron is needed
@@ -19,6 +22,127 @@ class Jobs
             self::run();
         } catch (\Throwable $e) {
             error_log('[jobs] ' . $e->getMessage());
+        }
+    }
+
+    /** Titles of the student's upload items on the onboarding checklist that are still missing. */
+    public static function missingDocuments(int $internshipId): array
+    {
+        $i = Workspace::row($internshipId);
+        if (!$i) return [];
+        Workspace::ensureOnboarding($i);
+        return array_column(Db::all("SELECT title FROM onboarding_items WHERE internship_id = ? AND kind = 'upload' AND owner = 'student' AND done_at IS NULL ORDER BY sort", [$internshipId]), 'title');
+    }
+
+    /** Local wall-clock time for evening reminders (setting `timezone`). */
+    private static function localNow(): DateTime
+    {
+        try { $tz = new DateTimeZone((string)Settings::get('timezone')); } catch (\Throwable $e) { $tz = new DateTimeZone('Asia/Colombo'); }
+        return new DateTime('now', $tz);
+    }
+
+    /** Section 10 reminders and escalations that depend on elapsed time. */
+    private static function situationTimers(string $today): void
+    {
+        $system = ['id' => null, 'role' => 'system'];
+
+        // C. Applications nobody opened: remind the company after N days, alert the admin 7 days later.
+        $n = Settings::int('stale_application_days');
+        foreach ([[0, $n, 1], [1, $n + 7, 2]] as [$from, $days, $to]) {
+            $cut = gmdate('Y-m-d H:i:s', time() - $days * 86400);
+            $rows = Db::all("SELECT a.id, p.company_id, c.name company FROM applications a JOIN postings p ON p.id = a.posting_id JOIN companies c ON c.id = p.company_id
+                             WHERE a.status = 'submitted' AND a.stale_notice = ? AND a.created_at < ?", [$from, $cut]);
+            $byCompany = [];
+            foreach ($rows as $r) $byCompany[(int)$r['company_id']][] = $r;
+            foreach ($byCompany as $cid => $apps) {
+                Db::exec("UPDATE applications SET stale_notice = ? WHERE id IN (" . implode(',', array_map(fn($a) => (int)$a['id'], $apps)) . ")", [$to]);
+                $k = count($apps);
+                if ($to === 1) Notify::company($cid, 'application', "$k application(s) waiting more than $days days", 'Open them to move them to review. Students are waiting for an answer.', '/company/applications', true);
+                else Notify::role('admin', 'company', "{$apps[0]['company']} has not opened $k application(s) in $days days", 'Consider contacting the company.', '/admin/companies');
+            }
+        }
+
+        // E. No mentor assigned N days after the offer was accepted -> alert HR and the admin (once).
+        $cut = gmdate('Y-m-d H:i:s', time() - Settings::int('allocation_escalate_days') * 86400);
+        foreach (Db::all("SELECT i.id, i.company_id, c.name company FROM internships i JOIN companies c ON c.id = i.company_id
+                          WHERE i.status = 'awaiting_mentor' AND i.allocation_escalated = 0 AND i.created_at < ?", [$cut]) as $i) {
+            Db::update('internships', ['allocation_escalated' => 1], 'id = ?', [$i['id']]);
+            $d = Settings::int('allocation_escalate_days');
+            Notify::company((int)$i['company_id'], 'internship', "An intern has waited more than $d days for a mentor", 'Assign a mentor now, or raise a mentor\'s capacity.', '/company/mentors', true);
+            Notify::role('admin', 'internship', "Mentor not assigned after $d days at {$i['company']}", '', '/admin/internships/' . $i['id']);
+            Audit::log('allocation_escalated', 'internship', $i['id'], null, null, $system);
+        }
+
+        // F. Start not confirmed by the intern: tell HR and the mentor after day 1, flag At Risk after 3 days.
+        foreach (Db::all("SELECT id, start_date, start_notice, company_id, student_id FROM internships
+                          WHERE status IN ('active','extended') AND start_confirmed_at IS NULL AND start_notice < 2 AND start_date < ?", [$today]) as $r) {
+            $late = (int)(new DateTime($r['start_date']))->diff(new DateTime($today))->days;
+            $i = Workspace::row((int)$r['id']);
+            if ((int)$r['start_notice'] === 0) {
+                Db::update('internships', ['start_notice' => 1], 'id = ?', [$r['id']]);
+                $msg = "{$i['student_name']} has not confirmed they started on {$r['start_date']}.";
+                Notify::company((int)$r['company_id'], 'internship', 'Intern has not confirmed their start', $msg, Workspace::companyLink($i, 'onboarding'));
+                Workspace::notifyMentor($i, 'internship', 'Intern has not confirmed their start', $msg, Workspace::mentorLink($i, 'onboarding'));
+                Notify::user((int)$r['student_id'], 'internship', 'Please confirm you have started', 'Open the Onboarding tab and confirm your start.', '/student/internship?tab=onboarding', true);
+            } elseif ($late >= 3) {
+                Db::update('internships', ['start_notice' => 2], 'id = ?', [$r['id']]);
+                Notify::company((int)$r['company_id'], 'internship', 'Internship flagged At Risk: start not confirmed', "{$i['student_name']} has not confirmed their start after $late days.", Workspace::companyLink($i, 'overview'));
+                Workspace::notifyMentor($i, 'internship', 'Internship flagged At Risk: start not confirmed', "{$i['student_name']} has not confirmed their start after $late days.", Workspace::mentorLink($i, 'overview'));
+            }
+        }
+
+        // G. Evening reminder when today's daily log is missing (local time, working days, not on leave).
+        $local = self::localNow();
+        if ($local->format('H:i') >= (string)Settings::get('log_reminder_time')) {
+            $localDate = $local->format('Y-m-d');
+            foreach (Db::all("SELECT i.id, i.student_id, i.company_id FROM internships i
+                              WHERE i.status IN ('active','extended') AND i.start_date <= ? AND i.end_date >= ? AND (i.log_reminded_on IS NULL OR i.log_reminded_on <> ?)
+                                AND NOT EXISTS (SELECT 1 FROM daily_logs l WHERE l.internship_id = i.id AND l.log_date = ? AND l.status <> 'draft')",
+                             [$localDate, $localDate, $localDate, $localDate]) as $i) {
+                Db::update('internships', ['log_reminded_on' => $localDate], 'id = ?', [$i['id']]);
+                if (!Workspace::workingDays((int)$i['company_id'], $localDate, $localDate)) continue;
+                if ((Workspace::leaveDays((int)$i['id'])[$localDate] ?? 0) >= 1) continue;
+                Notify::user((int)$i['student_id'], 'log', 'Daily log reminder', "You have not submitted today's daily log yet. It becomes Late tomorrow.", '/student/internship?tab=logs');
+            }
+        }
+
+        // G. Logs and tasks waiting for the mentor more than N hours -> remind the mentor once (HR sees the count).
+        $cut = gmdate('Y-m-d H:i:s', time() - Settings::int('review_reminder_hours') * 3600);
+        $waiting = [];
+        foreach (['daily_logs' => 'log', 'tasks' => 'task'] as $table => $label) {
+            $rows = Db::all("SELECT x.id, x.internship_id FROM $table x JOIN internships i ON i.id = x.internship_id
+                             WHERE x.status = 'submitted' AND x.review_reminded = 0 AND x.submitted_at < ? AND i.status IN ('active','extended','on_hold','pending_completion')", [$cut]);
+            if (!$rows) continue;
+            Db::exec("UPDATE $table SET review_reminded = 1 WHERE id IN (" . implode(',', array_map(fn($r) => (int)$r['id'], $rows)) . ")");
+            foreach ($rows as $r) $waiting[(int)$r['internship_id']][$label] = ($waiting[(int)$r['internship_id']][$label] ?? 0) + 1;
+        }
+        foreach ($waiting as $iid => $counts) {
+            $i = Workspace::row($iid);
+            $parts = [];
+            foreach ($counts as $label => $k) $parts[] = "$k $label" . ($k > 1 ? 's' : '');
+            Workspace::notifyMentor($i, 'review', "Reviews overdue for {$i['student_name']}", implode(' and ', $parts) . ' waiting more than ' . Settings::int('review_reminder_hours') . ' hours.', Workspace::mentorLink($i, 'overview'), true);
+        }
+
+        // H. Mentor evaluation not submitted 3, 7 and 14 days after its window opened; at 14 days HR and the admin are told.
+        foreach (Db::all("SELECT id FROM internships WHERE status IN ('active','extended','pending_completion') AND (mid_eval_reminders < 3 OR final_eval_reminders < 3)") as $r) {
+            $i = Workspace::row((int)$r['id']);
+            foreach (['mid' => 'mid_eval_reminders', 'final' => 'final_eval_reminders'] as $k => $col) {
+                $sent = (int)$i[$col];
+                if ($sent >= 3) continue;
+                $win = Workspace::evaluationWindow($i, $k);
+                if (!$win['open']) continue;
+                if (Db::value("SELECT 1 FROM evaluations WHERE internship_id = ? AND type = ? AND status IN ('submitted','approved')", [$i['id'], "mentor_$k"])) continue;
+                $age = (int)(new DateTime($win['opens']))->diff(new DateTime($today))->days;
+                $due = $age >= 14 ? 3 : ($age >= 7 ? 2 : ($age >= 3 ? 1 : 0));
+                if ($due <= $sent) continue;
+                Db::update('internships', [$col => $due], 'id = ?', [$i['id']]);
+                $label = $k === 'mid' ? 'Mid-term' : 'Final';
+                Workspace::notifyMentor($i, 'evaluation', "Reminder: $label evaluation for {$i['student_name']} is overdue", "It opened $age days ago.", Workspace::mentorLink($i, 'evaluations'), true);
+                if ($due === 3) {
+                    Notify::company((int)$i['company_id'], 'evaluation', "$label evaluation still missing for {$i['student_name']}", 'The mentor has not submitted it after 14 days. You can proceed with a written note on the completion checklist.', Workspace::companyLink($i, 'evaluations'));
+                    Notify::role('admin', 'evaluation', "$label evaluation missing after 14 days: {$i['student_name']}", '', '/admin/internships/' . $i['id']);
+                }
+            }
         }
     }
 
@@ -55,11 +179,24 @@ class Jobs
             Workflow::syncFilled((int)$o['posting_id']);
         }
 
-        // Onboarding internships whose start date arrived -> Active
-        foreach (Db::all("SELECT id, student_id FROM internships WHERE status = 'onboarding' AND start_date <= ?", [$today]) as $i) {
+        // Onboarding internships whose start date arrived -> Active, but only once the required documents
+        // are uploaded (spec F). Otherwise the intern and HR are reminded once a day.
+        foreach (Db::all("SELECT id, student_id, company_id, docs_notice_on FROM internships WHERE status = 'onboarding' AND start_date <= ?", [$today]) as $i) {
+            $missing = self::missingDocuments((int)$i['id']);
+            if ($missing) {
+                if ($i['docs_notice_on'] !== $today) {
+                    Db::update('internships', ['docs_notice_on' => $today], 'id = ?', [$i['id']]);
+                    $list = implode(', ', $missing);
+                    Notify::user((int)$i['student_id'], 'onboarding', 'Upload your documents to start', "Your internship cannot start until you upload: $list.", '/student/internship?tab=onboarding', true);
+                    Notify::company((int)$i['company_id'], 'onboarding', 'An intern cannot start yet', "Missing documents: $list.", '/company/interns/' . $i['id'] . '?tab=onboarding');
+                }
+                continue;
+            }
             Db::tx(fn() => Workflow::internship((int)$i['id'], 'active', 'Start date reached', null));
-            Notify::user((int)$i['student_id'], 'internship', 'Your internship has started', 'Welcome aboard! Your internship is now active.', '/student/internship');
+            Notify::user((int)$i['student_id'], 'internship', 'Your internship has started', 'Welcome aboard! Confirm on the Onboarding tab that you have started.', '/student/internship?tab=onboarding');
         }
+
+        self::situationTimers($today);
 
         // Daily logs not reviewed within N days are approved automatically (flagged "auto").
         $cut = gmdate('Y-m-d H:i:s', time() - Settings::int('log_auto_approve_days') * 86400);

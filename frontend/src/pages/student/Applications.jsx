@@ -46,6 +46,9 @@ function ApplicationCard({ app, onWithdraw }) {
             {MODE_LABEL[app.interview.mode]} · {app.interview.student_confirmed ? 'You confirmed attendance' : 'Please confirm your attendance'}
           </Alert>
         )}
+        {app.posting_changed && app.can_withdraw && (
+          <Alert className="mt-4" tone="amber" title="The company changed this posting">Check the new details. You can withdraw without penalty{app.status === 'offer_issued' ? ', even with an offer' : ''}.</Alert>
+        )}
         {app.status === 'offer_issued' && (
           <Alert className="mt-4" tone="green" icon={Handshake} title="You received an offer" action={<Button size="sm" variant="success" to="/student/offers">Review offer</Button>}>
             Respond before {fmtDateTime(app.offer?.acceptance_deadline)}

@@ -48,7 +48,7 @@ export default function CompanyProfile() {
       <Loadable state={state}>
         {() => form && (
           <div className="grid gap-6 lg:grid-cols-3">
-            <form className="space-y-6 lg:col-span-2" onSubmit={(e) => { e.preventDefault(); act('save', () => api.put('/company/profile', form)) }}>
+            <form className="space-y-6 lg:col-span-2" onSubmit={(e) => { e.preventDefault(); act('save', () => api.put('/company/profile', { ...form, _version: form.version })) }}>
               <Card title="Company details">
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Input label="Company name" required value={form.name || ''} onChange={set('name')} disabled={form.status === 'verified'} hint={form.status === 'verified' ? 'Verified name. Contact the administrator to change it.' : undefined} className="sm:col-span-2" />
