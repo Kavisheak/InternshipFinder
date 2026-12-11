@@ -18,8 +18,28 @@ offers (seat limits, response deadline, auto-expiry), offer acceptance (closes o
 applications), mentor allocation with ranked suggestions and capacity checks,
 notifications, audit log and system settings.
 
-Not yet (Phase 2): mentor accounts, tasks, daily logs, attendance, evaluations,
-completion and certificates.
+## Phase 2 scope
+
+Done: mentor logins (HR invites a staff member; the invite link is shown when email is
+off), a shared internship workspace for the intern, mentor, HR and admin, with these tabs:
+onboarding checklist, check-in/out and attendance (late after the grace time, mentor
+corrections up to 14 days back), leave with an allowance (mentor approves short leave,
+longer leave goes to HR), tasks (planner with repeats, skips weekends, holidays and leave,
+workload warnings; submit, review, revise), daily logs (grace day, auto-approval),
+feedback, mid-term and final evaluations (self and mentor, HR approves), final report and
+feedback survey, requests (extension, mentor change, early end, ...), HR actions (hold,
+resume, extend, end early, terminate, complete), the completion checklist and final
+score, certificates (preview, issue, revoke, reissue, print to PDF, QR code) with a public
+verification page at `/verify`, certificate registers for HR and admin, and company holidays.
+
+Assumptions:
+- Final score = mentor evaluations 70% + daily-log submission 15% + final report 15%
+  (the weights are admin settings and must add up to 100). Within the evaluation part,
+  the mid-term counts 30% and the final 70%.
+- One "mentor" role covers both the supervisor and the mentor in the spec.
+- Certificates are printed to PDF from the browser (no server-side PDF library).
+
+Not yet (Phase 3): messages, disputes, reports and announcements.
 
 ## Run it locally (XAMPP)
 
@@ -63,6 +83,10 @@ All use the password `Password123`.
 | Company | hr@novaanalytics.local | Waiting for admin verification |
 | Student | student@internfinder.local | Complete profile and CV |
 | Student | student2@internfinder.local | Incomplete profile (cannot apply yet) |
+| Mentor | sachini@techlabs.local | Mentors Nethmi (running internship) |
+| Mentor | dilan@techlabs.local | Mentored Kavindu (finished internship) |
+| Intern | intern@internfinder.local | Nethmi: internship running for about 6 weeks |
+| Intern | intern2@internfinder.local | Kavindu: finished, waiting for HR to complete it and issue the certificate |
 
 Email is never sent to `.local` / `.test` addresses, so the demo accounts are safe to use
 with real SMTP settings. Set `MAIL_ENABLED=0` to switch email off entirely.

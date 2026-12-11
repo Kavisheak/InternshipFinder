@@ -18,7 +18,7 @@ function tabsFor(i) {
   const v = i.viewer
   const m = i.metrics
   const t = [{ key: 'overview', label: 'Overview' }]
-  if (RUNNING.includes(i.status) && (i.show_onboarding || v !== 'student')) t.push({ key: 'onboarding', label: 'Onboarding', count: i.onboarding_open || undefined })
+  if (RUNNING.includes(i.status) && (i.show_onboarding || v !== 'student')) t.push({ key: 'onboarding', label: 'Onboarding', count: (i.show_onboarding && i.onboarding_open) || undefined })
   if (STARTED.includes(i.status)) t.push({ key: 'attendance', label: 'Attendance' })
   if (RUNNING.includes(i.status)) t.push({ key: 'leave', label: 'Leave' })
   if (RUNNING.includes(i.status)) t.push({ key: 'tasks', label: 'Tasks', count: v === 'mentor' ? m.tasks_to_review || undefined : undefined })
